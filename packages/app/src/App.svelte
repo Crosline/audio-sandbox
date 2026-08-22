@@ -362,7 +362,7 @@
       {#if duration > 0}
         <div
           class="pointer-events-none absolute top-0 bottom-0 z-10"
-          style="left: {HEADER_W + studio.timeToPx(studio.playhead)}px; width: 1px; background: var(--color-accent); box-shadow: 0 0 8px rgba(255,107,61,0.8);"
+          style="left: {HEADER_W + studio.timeToPx(studio.playhead)}px; width: 1px; background: var(--color-accent); box-shadow: 0 0 8px rgba(224,36,42,0.8);"
         >
           <!-- Downward-pointing triangle cap at the top -->
           <div

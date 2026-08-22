@@ -1,5 +1,7 @@
 packages:
   - 'packages/*'
+allowBuilds:
+  esbuild: true
 
 # Note: we deliberately do NOT rely on building dependency install scripts. esbuild ships
 # a prebuilt platform binary, so CI installs with `--ignore-scripts` (see the deploy
