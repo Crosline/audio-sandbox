@@ -9,21 +9,21 @@
 /* ============================================================
    SIGNAL — the Audio Sandbox design language.
    Deep blue-black chassis, hairline borders, one hot accent
-   (signal orange), spectrum track colors, mono numerals.
+   (silkscreen red), spectrum track colors, mono numerals.
    Token NAMES are stable API for components; values theme here.
    ============================================================ */
 @theme {
-  --color-bg: #07080c;
-  --color-surface: #0d0f15;
-  --color-surface-2: #14171f;
-  --color-surface-3: #1b1f2b;
-  --color-border: #1f2330;
-  --color-border-bright: #2d3344;
-  --color-text: #e9ecf4;
-  --color-muted: #8b91a3;
+  --color-bg: #0b0b0d;
+  --color-surface: #14141a;
+  --color-surface-2: #1b1b22;
+  --color-surface-3: #23232c;
+  --color-border: #2f2f36;
+  --color-border-bright: #43434d;
+  --color-text: #f2efe6;
+  --color-muted: #948e83;
 
-  --color-accent: #ff6b3d; /* signal orange — primary */
-  --color-accent-2: #ffa14d; /* hot amber — gradients, hover heat */
+  --color-accent: #e0242a; /* silkscreen red — primary */
+  --color-accent-2: #ffb200; /* coin amber — gradients, hover heat */
   --color-accent-3: #38bdf8; /* sky — informational/secondary */
 
   /* Spectrum — per-track hues, warm → cool cycle */
@@ -37,7 +37,7 @@
   --font-sans: 'Space Grotesk Variable', ui-sans-serif, system-ui, sans-serif;
   --font-mono: 'JetBrains Mono Variable', ui-monospace, 'SF Mono', monospace;
 
-  --shadow-glow-accent: 0 0 12px rgba(255, 107, 61, 0.45);
+  --shadow-glow-accent: 0 0 12px rgba(224, 36, 42, 0.45);
   --shadow-raised: 0 1px 0 rgba(255, 255, 255, 0.04) inset, 0 8px 24px rgba(0, 0, 0, 0.45);
 }
 
@@ -53,7 +53,7 @@ body {
   -webkit-font-smoothing: antialiased;
   /* Chassis: ink base with a faint warm glow rising from the transport. */
   background:
-    radial-gradient(120% 70% at 50% 115%, rgba(255, 107, 61, 0.07), transparent 60%),
+    radial-gradient(120% 70% at 50% 115%, rgba(224, 36, 42, 0.07), transparent 60%),
     radial-gradient(100% 60% at 50% -10%, rgba(56, 189, 248, 0.05), transparent 55%),
     var(--color-bg);
   background-attachment: fixed;
@@ -75,7 +75,7 @@ body::after {
 }
 
 ::selection {
-  background: rgba(255, 107, 61, 0.35);
+  background: rgba(224, 36, 42, 0.35);
 }
 
 :focus-visible {
@@ -160,13 +160,13 @@ input[type='range']:hover::-moz-range-thumb {
 /* --- Motion vocabulary --- */
 @keyframes signal-pulse {
   0% {
-    box-shadow: 0 0 0 0 rgba(255, 107, 61, 0.5);
+    box-shadow: 0 0 0 0 rgba(224, 36, 42, 0.5);
   }
   70% {
-    box-shadow: 0 0 0 10px rgba(255, 107, 61, 0);
+    box-shadow: 0 0 0 10px rgba(224, 36, 42, 0);
   }
   100% {
-    box-shadow: 0 0 0 0 rgba(255, 107, 61, 0);
+    box-shadow: 0 0 0 0 rgba(224, 36, 42, 0);
   }
 }
 @keyframes eq-bar {

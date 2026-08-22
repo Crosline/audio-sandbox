@@ -46,7 +46,7 @@
       class="grid h-6 w-6 place-items-center rounded-md transition {effect.bypass
         ? 'text-[var(--color-muted)]'
         : 'text-[var(--color-accent)]'}"
-      style={effect.bypass ? '' : 'box-shadow: 0 0 8px rgba(255,107,61,0.5)'}
+      style={effect.bypass ? '' : 'box-shadow: 0 0 8px rgba(224,36,42,0.5)'}
       title={effect.bypass ? 'Enable effect' : 'Bypass effect'}
       aria-label={effect.bypass ? 'Enable' : 'Bypass'}
       aria-pressed={!effect.bypass}

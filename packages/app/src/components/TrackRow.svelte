@@ -384,8 +384,8 @@
                 studio.timeToPx(sel.end - sel.start),
               )}px;
               background: rgba(255,255,255,0.14);
-              border-left: 1px solid rgba(255,107,61,0.9);
-              border-right: 1px solid rgba(255,107,61,0.9);"
+              border-left: 1px solid rgba(224,36,42,0.9);
+              border-right: 1px solid rgba(224,36,42,0.9);"
             ></div>
           {/if}
           <!-- edge resize handles -->
@@ -407,7 +407,7 @@
   </div>
   <!-- Resize handle: drag down >32px → 160px, drag up >32px → 110px -->
   <div
-    class="h-1 cursor-ns-resize border-b border-[var(--color-border)] transition-colors hover:bg-[rgba(255,107,61,0.4)]"
+    class="h-1 cursor-ns-resize border-b border-[var(--color-border)] transition-colors hover:bg-[rgba(224,36,42,0.4)]"
     role="separator"
     aria-label="Resize track"
     onpointerdown={onResizeHandlePointerDown}

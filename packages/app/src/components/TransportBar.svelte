@@ -24,7 +24,7 @@
     <span
       class="font-mono text-2xl tabular-nums"
       data-testid="timecode"
-      style={isPlaying ? 'text-shadow: 0 0 12px rgba(255,107,61,.5)' : ''}
+      style={isPlaying ? 'text-shadow: 0 0 12px rgba(224,36,42,.5)' : ''}
     >
       {formatTime(studio.playhead)}
     </span>

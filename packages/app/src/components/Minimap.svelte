@@ -30,7 +30,7 @@
   const W = 200;
   const H = 48;
 
-  let canvas: HTMLCanvasElement;
+  let canvas = $state<HTMLCanvasElement>();
   let pointerPressed = false;
 
   // Total pixel width of the full project at current zoom.
@@ -49,6 +49,7 @@
   });
 
   function draw(): void {
+    if (!canvas) return;
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
     ctx.clearRect(0, 0, W, H);
@@ -81,7 +82,7 @@
     const vx = Math.max(0, scrollLeft * scaleX);
     const vw = Math.min(W - vx, viewportWidth * scaleX);
     const accentColor =
-      getComputedStyle(canvas).getPropertyValue('--color-accent').trim() || '#ff6b3d';
+      getComputedStyle(canvas).getPropertyValue('--color-accent').trim() || '#e0242a';
     // Fill with accent at ~8% alpha before stroking.
     ctx.fillStyle = accentColor + '14'; // ~8% = 0x14/0xff ≈ 8%
     ctx.fillRect(vx + 0.5, 0.5, Math.max(2, vw - 1), H - 1);
@@ -98,7 +99,7 @@
 
   function onPointerDown(e: PointerEvent): void {
     pointerPressed = true;
-    canvas.setPointerCapture(e.pointerId);
+    canvas?.setPointerCapture(e.pointerId);
     onscroll(pointerToScrollLeft(e.offsetX));
   }
 
