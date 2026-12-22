@@ -11,8 +11,7 @@
 import { Emitter } from '../core/emitter.js';
 import type { EngineContext } from '../core/engine-context.js';
 import { buildChain, type BuiltChain } from '../effects/nodes.js';
-import type { EffectState } from '../effects/types.js';
-import { anyTrackSoloed, clipDuration, clipEnd, trackTargetGain } from '../model/project.js';
+import { anyTrackSoloed, clipDuration, projectDuration, trackTargetGain } from '../model/project.js';
 import type { Project, Track } from '../model/types.js';
 import {
   clampSeek,
@@ -32,9 +31,13 @@ export interface TransportEvents extends Record<string, unknown> {
   ended: void;
 }
 
-/** A live source scheduled for one clip, tracked so we can stop it. */
-interface ScheduledSource {
-  node: AudioBufferSourceNode;
+/** One track's live nodes, wired head → chain → gain → panner → master (post-fader). */
+interface TrackGraph {
+  /** Where sources connect. Outlives chain rebuilds, so playing sources are never cut off. */
+  head: GainNode;
+  chain: BuiltChain;
+  gain: GainNode;
+  panner: StereoPannerNode;
 }
 
 export class Transport {
@@ -47,15 +50,9 @@ export class Transport {
   #position = 0; // playhead when stopped/paused (seconds)
   #anchor: PlayAnchor | null = null;
   #loop: LoopRegion | null = null;
-  #sources: ScheduledSource[] = [];
-  /** Per-track fader gain: chain → gain → trackPanner. Created lazily. */
-  #trackGains = new Map<string, GainNode>();
-  /** Per-track pedalboard chain: head → chain → gain. Created lazily. */
-  #trackChains = new Map<string, BuiltChain>();
-  /** Per-track stereo panner: gain → trackPanner → master. Created lazily. */
-  #trackPanners = new Map<string, StereoPannerNode>();
-  /** Per-track graph head — the node that sources connect to. After fader flip = chain.input. */
-  #trackHeads = new Map<string, AudioNode>();
+  #sources: AudioBufferSourceNode[] = [];
+  /** Per-track graphs, keyed by track id. Created lazily. */
+  #graphs = new Map<string, TrackGraph>();
 
   /** Declick ramp time constant (seconds) for live gain changes — ~10 ms, no clicks. */
   static readonly #RAMP = 0.01;
@@ -86,19 +83,11 @@ export class Transport {
     return this.#position;
   }
 
-  /** Total project duration in seconds. */
-  #duration(): number {
-    let end = 0;
-    for (const track of this.#getProject().tracks) {
-      for (const clip of track.clips) end = Math.max(end, clipEnd(clip));
-    }
-    return end;
-  }
-
   /** Start playback from the current position (resumes the context first). */
   async play(): Promise<void> {
     if (this.#state === 'playing') return;
     await this.#ctx.resume();
+    if (this.state === 'playing') return; // a second play() won while we awaited
     this.#startSources(this.#position);
     this.#setState('playing');
   }
@@ -121,13 +110,21 @@ export class Transport {
 
   /** Seek to a position (play-from-point). Reschedules if currently playing. */
   seek(position: number): void {
-    const pos = clampSeek(position, this.#duration());
+    const pos = clampSeek(position, projectDuration(this.#getProject()));
     this.#position = pos;
     if (this.#state === 'playing') {
       this.#stopSources();
       this.#startSources(pos);
     }
     this.events.emit('seek', pos);
+  }
+
+  /** Reschedule from the current model so a clip edit is heard mid-playback. No-op if idle. */
+  refresh(): void {
+    if (this.#state !== 'playing') return;
+    const pos = this.position;
+    this.#stopSources();
+    this.#startSources(pos);
   }
 
   /** Schedule a source per audible clip so that the playhead lands at `fromPosition`. */
@@ -142,7 +139,7 @@ export class Transport {
       // Audibility is now carried by the per-track gain node (set via applyTrackLevels),
       // so we schedule sources for every track and let the live gain mute/solo them. This
       // is what lets mute/solo/volume changes take effect mid-playback.
-      const head = this.#ensureTrackGraph(track.id, track.effects ?? []);
+      const { head } = this.#ensureTrackGraph(track);
       for (const clip of track.clips) {
         const trimStart = clip.trimStart ?? 0;
         const visible = clipDuration(clip);
@@ -163,7 +160,7 @@ export class Transport {
           const into = fromPosition - clipStart;
           node.start(startClock, trimStart + into, visible - into);
         }
-        this.#sources.push({ node });
+        this.#sources.push(node);
       }
     }
 
@@ -172,77 +169,61 @@ export class Transport {
   }
 
   /**
-   * Ensure a track's full graph exists and is wired: chain → gain → panner → master (post-fader).
-   * Created lazily and cached; `effects` seeds the chain on first build. Returns the head node
-   * (chain.input) — the node sources connect to.
+   * Get a track's graph, building it from the model on first use. It starts at its target
+   * level: ramping down from the default gain of 1 would leak a blip of a muted track.
    */
-  #ensureTrackGraph(trackId: string, effects: readonly EffectState[] = []): AudioNode {
-    let head = this.#trackHeads.get(trackId);
-    if (head) return head;
+  #ensureTrackGraph(track: Track): TrackGraph {
+    const existing = this.#graphs.get(track.id);
+    if (existing) return existing;
     const ctx = this.#ctx.context;
+    const head = ctx.createGain();
+    const chain = buildChain(ctx, track.effects ?? []);
     const gain = ctx.createGain();
-    const chain = buildChain(ctx, effects);
+    gain.gain.value = trackTargetGain(track, anyTrackSoloed(this.#getProject().tracks));
     const panner = ctx.createStereoPanner();
-    // Post-fader: source → chain → gain → panner → master
+    panner.pan.value = track.pan;
+    head.connect(chain.input);
     chain.output.connect(gain);
     gain.connect(panner);
     panner.connect(this.#ctx.master);
-    this.#trackHeads.set(trackId, chain.input);
-    this.#trackGains.set(trackId, gain);
-    this.#trackChains.set(trackId, chain);
-    this.#trackPanners.set(trackId, panner);
-    return chain.input;
-  }
-
-  /** Get (creating the graph if needed) the gain node for a track (for gain-control use). */
-  #trackGain(trackId: string): GainNode {
-    this.#ensureTrackGraph(trackId);
-    return this.#trackGains.get(trackId)!;
-  }
-
-  /** Get (creating the graph if needed) the panner for a track. */
-  #trackPanner(trackId: string): StereoPannerNode {
-    this.#ensureTrackGraph(trackId);
-    return this.#trackPanners.get(trackId)!;
+    const graph = { head, chain, gain, panner };
+    this.#graphs.set(track.id, graph);
+    return graph;
   }
 
   /**
-   * Rebuild (or param-update) a track's pedalboard chain from the model. Splices the new chain
-   * back into chain → gain → panner (post-fader). A full rebuild handles add/remove/reorder;
-   * pass `paramsOnly` to update existing nodes in place (slider drags) without reconnecting.
+   * Rebuild (or param-update) a track's pedalboard chain from the model. A full rebuild handles
+   * add/remove/reorder; pass `paramsOnly` to update existing nodes in place (slider drags)
+   * without reconnecting.
    */
-  applyTrackEffects(track: Pick<Track, 'id' | 'effects'>, paramsOnly = false): void {
+  applyTrackEffects(track: Track, paramsOnly = false): void {
     const effects = track.effects ?? [];
-    const existing = this.#trackChains.get(track.id);
-    // No graph yet → build it lazily with this chain (e.g. editing before first play).
-    if (!existing) {
-      this.#ensureTrackGraph(track.id, effects);
+    const graph = this.#graphs.get(track.id);
+    // No graph yet → build it with this chain (e.g. editing before first play).
+    if (!graph) {
+      this.#ensureTrackGraph(track);
       return;
     }
-    if (paramsOnly && existing.effects.length === effects.length) {
+    if (paramsOnly && graph.chain.effects.length === effects.length) {
       // Same shape: update params in place (declicked), no reconnection.
       for (let i = 0; i < effects.length; i++) {
-        if (existing.effects[i]!.id === effects[i]!.id) existing.effects[i]!.update(effects[i]!);
+        const built = graph.chain.effects[i]!;
+        if (built.id === effects[i]!.id) built.update(effects[i]!);
       }
       return;
     }
-    // Structural change: dispose old chain; wire new chain between head and gain.
-    // gain → panner stays connected — only the chain segment changes.
-    const ctx = this.#ctx.context;
-    const gain = this.#trackGains.get(track.id)!;
-    const next = buildChain(ctx, effects);
-    existing.dispose();
-    next.output.connect(gain);
-    this.#trackChains.set(track.id, next);
-    this.#trackHeads.set(track.id, next.input);
-    // Note: sources scheduled in the current playback pass still connect to the old head.
-    // They will continue playing through the old (now-disposed) chain until the next play.
-    // This pre-existing limitation is unchanged by the fader flip.
+    // Structural change: swap the chain segment between head and gain.
+    const next = buildChain(this.#ctx.context, effects);
+    graph.head.disconnect();
+    graph.chain.dispose();
+    graph.head.connect(next.input);
+    next.output.connect(graph.gain);
+    graph.chain = next;
   }
 
   /** Whether a track currently has a non-empty live effect chain (read-only, for E2E). */
   liveTrackHasEffects(trackId: string): boolean {
-    return (this.#trackChains.get(trackId)?.effects.length ?? 0) > 0;
+    return (this.#graphs.get(trackId)?.chain.effects.length ?? 0) > 0;
   }
 
   /**
@@ -256,8 +237,9 @@ export class Transport {
     const now = this.#ctx.currentTime;
     for (const track of project.tracks) {
       const target = trackTargetGain(track, soloed);
-      this.#trackGain(track.id).gain.setTargetAtTime(target, now, Transport.#RAMP);
-      this.#trackPanner(track.id).pan.value = track.pan;
+      const { gain, panner } = this.#ensureTrackGraph(track);
+      gain.gain.setTargetAtTime(target, now, Transport.#RAMP);
+      panner.pan.value = track.pan;
     }
   }
 
@@ -266,31 +248,22 @@ export class Transport {
    * Read-only — exposed for verification (tests / debugging), not for control.
    */
   liveTrackGain(trackId: string): number | undefined {
-    return this.#trackGains.get(trackId)?.gain.value;
+    return this.#graphs.get(trackId)?.gain.gain.value;
   }
 
-  /** Release a removed track's gain node (disconnect + drop) to avoid a graph leak. */
+  /** Release a removed track's nodes to avoid a graph leak. */
   releaseTrack(trackId: string): void {
-    const gain = this.#trackGains.get(trackId);
-    if (gain) {
-      gain.disconnect();
-      this.#trackGains.delete(trackId);
-    }
-    const chain = this.#trackChains.get(trackId);
-    if (chain) {
-      chain.dispose();
-      this.#trackChains.delete(trackId);
-    }
-    const panner = this.#trackPanners.get(trackId);
-    if (panner) {
-      panner.disconnect();
-      this.#trackPanners.delete(trackId);
-    }
-    this.#trackHeads.delete(trackId);
+    const graph = this.#graphs.get(trackId);
+    if (!graph) return;
+    graph.head.disconnect();
+    graph.chain.dispose();
+    graph.gain.disconnect();
+    graph.panner.disconnect();
+    this.#graphs.delete(trackId);
   }
 
   #stopSources(): void {
-    for (const { node } of this.#sources) {
+    for (const node of this.#sources) {
       try {
         node.stop();
       } catch {
@@ -309,13 +282,7 @@ export class Transport {
 
   dispose(): void {
     this.#stopSources();
-    for (const node of this.#trackGains.values()) node.disconnect();
-    this.#trackGains.clear();
-    for (const chain of this.#trackChains.values()) chain.dispose();
-    this.#trackChains.clear();
-    for (const node of this.#trackPanners.values()) node.disconnect();
-    this.#trackPanners.clear();
-    this.#trackHeads.clear();
+    for (const id of [...this.#graphs.keys()]) this.releaseTrack(id);
     this.events.clear();
   }
 }

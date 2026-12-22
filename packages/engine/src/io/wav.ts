@@ -54,7 +54,8 @@ export function encodeWav(buffer: AudioBuffer, options: WavOptions = {}): ArrayB
         view.setFloat32(offset, sample, true);
       } else {
         const clamped = Math.max(-1, Math.min(1, sample));
-        view.setInt16(offset, clamped < 0 ? clamped * 0x8000 : clamped * 0x7fff, true);
+        // Round: setInt16 truncates toward zero, which distorts quiet signals.
+        view.setInt16(offset, Math.round(clamped * (clamped < 0 ? 0x8000 : 0x7fff)), true);
       }
       offset += bytesPerSample;
     }

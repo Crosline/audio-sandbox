@@ -95,6 +95,7 @@
         type="range"
         min="0"
         max="100"
+        aria-label="Master volume"
         value={studio.masterVolume}
         class="w-24"
         oninput={(e) => studio.setMasterVolume(Number(e.currentTarget.value))}

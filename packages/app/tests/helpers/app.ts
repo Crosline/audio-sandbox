@@ -108,3 +108,15 @@ export function laneWidths(page: Page): Promise<number[]> {
       .filter((w) => w > 0),
   );
 }
+
+/** Clip ids and starts on the track at `index`, via the test hook. */
+export function clipsOf(page: Page, index: number): Promise<{ id: string; start: number }[]> {
+  return page.evaluate((i) => {
+    const studio = (
+      window as unknown as {
+        __studio: { project: { tracks: { clips: { id: string; start: number }[] }[] } };
+      }
+    ).__studio;
+    return studio.project.tracks[i]!.clips.map((c) => ({ id: c.id, start: c.start }));
+  }, index);
+}

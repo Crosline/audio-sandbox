@@ -48,6 +48,12 @@ describe('encodeWav — sample values', () => {
     expect(view.getInt16(52, true)).toBe(-0x8000); // -2.0 clamps to -1.0
   });
 
+  it('rounds to the nearest int16 step instead of truncating toward zero', () => {
+    const view = new DataView(encodeWav(makeMono([1.6 / 0x7fff, -1.6 / 0x8000], 8000)));
+    expect(view.getInt16(44, true)).toBe(2);
+    expect(view.getInt16(46, true)).toBe(-2);
+  });
+
   it('interleaves stereo as L,R,L,R', () => {
     const buf = makeStereo([1, 0], [-1, 0], 8000);
     const view = new DataView(encodeWav(buf));

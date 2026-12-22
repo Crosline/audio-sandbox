@@ -1,7 +1,7 @@
 <script lang="ts">
   import { fly } from 'svelte/transition';
   import { tick } from 'svelte';
-  import { projectDuration, VERSION } from '@audiosandbox/engine';
+  import { clipEnd, projectDuration, VERSION } from '@audiosandbox/engine';
   import EditButtons from './components/EditButtons.svelte';
   import Icon from './components/Icon.svelte';
   import Logo from './components/Logo.svelte';
@@ -50,10 +50,9 @@
   // playhead all live in this coordinate space, which may exceed the viewport (→ scroll).
   let contentWidth = $derived(studio.timeToPx(duration));
 
-  // The lane viewport width (scroller minus the pinned header column), used by "Fit".
-  function laneViewportWidth(): number {
-    return scroller ? Math.max(1, scroller.clientWidth - HEADER_W) : 1;
-  }
+  // Width of the scroller, and of the lane viewport inside it (minus the pinned header).
+  let scrollerWidth = $state(0);
+  let laneViewportWidth = $derived(Math.max(1, scrollerWidth - HEADER_W));
 
   function zoomBy(factor: number): void {
     studio.setZoom(studio.zoom * factor);
@@ -62,7 +61,7 @@
   /** Fit the whole project into the visible lane width. */
   function fitToWindow(): void {
     if (duration <= 0) return;
-    const targetPxPerSec = laneViewportWidth() / duration;
+    const targetPxPerSec = laneViewportWidth / duration;
     studio.setZoom(targetPxPerSec / studio.pxPerSec * studio.zoom);
   }
 
@@ -88,56 +87,31 @@
     studio.seek(Math.max(0, seconds));
   }
 
-  async function loadFiles(files: FileList | File[]): Promise<void> {
+  /**
+   * Import files in order: each onto its own new track, or, given `at`, end to end on one
+   * track from that time (each clamped so nothing overlaps).
+   */
+  async function importFiles(files: FileList, at?: { trackId: string; start: number }): Promise<void> {
     loadError = null;
+    const failures: string[] = [];
     for (const file of Array.from(files)) {
       try {
-        await studio.addFile(file);
+        const clip = await studio.addFile(file, at);
+        if (at) at = { ...at, start: clipEnd(clip) };
       } catch (err) {
-        loadError = err instanceof Error ? err.message : String(err);
+        failures.push(`${file.name}: ${err instanceof Error ? err.message : String(err)}`);
+        loadError = failures.join(' · ');
       }
     }
   }
 
   function onDrop(e: DragEvent): void {
-    e.preventDefault();
     dragging = false;
     const files = e.dataTransfer?.files;
     if (!files?.length) return;
-
-    // Which track row is under the drop (if any)?
-    const rows = scroller?.querySelectorAll<HTMLElement>('[data-track-id]') ?? [];
-    let trackId: string | undefined;
-    for (const row of rows) {
-      const r = row.getBoundingClientRect();
-      if (e.clientY >= r.top && e.clientY <= r.bottom) {
-        trackId = row.dataset.trackId;
-        break;
-      }
-    }
-
-    if (trackId && scroller) {
-      const rect = scroller.getBoundingClientRect();
-      const laneX = e.clientX - rect.left - HEADER_W + scroller.scrollLeft;
-      const start = Math.max(0, studio.pxToTime(laneX));
-      void dropFilesAt(files, trackId, start);
-    } else {
-      void loadFiles(files); // off any track → new track at 0 (existing behavior)
-    }
-  }
-
-  /** Place dropped files onto a specific track starting near `start` (each clamped, no overlap). */
-  async function dropFilesAt(files: FileList, trackId: string, start: number): Promise<void> {
-    loadError = null;
-    let at = start;
-    for (const file of Array.from(files)) {
-      try {
-        const clip = await studio.addFile(file, { trackId, start: at });
-        at = clip.start + clip.buffer.duration; // next file butts up after this one
-      } catch (err) {
-        loadError = err instanceof Error ? err.message : String(err);
-      }
-    }
+    const over = trackAtY(e.clientY);
+    const onTrack = over && over !== 'new';
+    void importFiles(files, onTrack ? { trackId: over, start: laneTimeAt(e.clientX) } : undefined);
   }
 
   // Resolve the track under a clientY: an existing row id, 'new' for empty space below the
@@ -185,25 +159,32 @@
     studio.clipDrag = null;
   }
 
+  // The browser took the pointer mid-drag: leave the clip where the preview put it.
+  function onClipDragCancel(): void {
+    studio.endClipMove();
+    studio.clipDrag = null;
+  }
+
   $effect(() => {
     if (!studio.clipDrag) return;
     window.addEventListener('pointermove', onClipDragMove);
     window.addEventListener('pointerup', onClipDragUp);
+    window.addEventListener('pointercancel', onClipDragCancel);
     return () => {
       window.removeEventListener('pointermove', onClipDragMove);
       window.removeEventListener('pointerup', onClipDragUp);
+      window.removeEventListener('pointercancel', onClipDragCancel);
     };
   });
 
-  // Editing keyboard shortcuts, scoped to the window. Skip when typing in a field so they
-  // don't hijack text input.
+  // Editing keyboard shortcuts, scoped to the window. Skip fields that use these keys
+  // themselves; a slider doesn't, and keeps focus after a drag, so it must not block them.
   function onKeydown(e: KeyboardEvent): void {
     const el = e.target as HTMLElement | null;
-    if (el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.isContentEditable)) {
-      return;
-    }
+    if (el?.closest?.('input:not([type="range"]), textarea, select, [contenteditable]')) return;
     if (e.key === ' ') {
       e.preventDefault();
+      if (e.repeat) return; // holding Space must not flicker play/pause
       if (studio.transportState === 'playing') studio.pause();
       else void studio.play();
       return;
@@ -234,7 +215,13 @@
   }
 </script>
 
-<svelte:window onkeydown={onKeydown} />
+<!-- A file dropped outside the timeline would make the browser open it, replacing the page
+     and losing the project. -->
+<svelte:window
+  onkeydown={onKeydown}
+  ondragover={(e) => e.preventDefault()}
+  ondrop={(e) => e.preventDefault()}
+/>
 
 <div class="flex h-full flex-col">
   <!-- Header: slim top bar ~h-12 -->
@@ -324,7 +311,10 @@
         accept="audio/*"
         multiple
         class="hidden"
-        onchange={(e) => e.currentTarget.files && loadFiles(e.currentTarget.files)}
+        onchange={(e) => {
+          if (e.currentTarget.files) void importFiles(e.currentTarget.files);
+          e.currentTarget.value = ''; // so picking the same file again still fires `change`
+        }}
       />
     </div>
   </header>
@@ -332,13 +322,11 @@
   <!-- Tracks area -->
   <main
     bind:this={scroller}
+    bind:clientWidth={scrollerWidth}
     class="relative flex-1 overflow-auto {dragging ? 'ring-2 ring-inset ring-[var(--color-accent)]' : ''}"
     role="region"
     aria-label="Timeline"
-    ondragover={(e) => {
-      e.preventDefault();
-      dragging = true;
-    }}
+    ondragover={() => (dragging = true)}
     ondragleave={() => (dragging = false)}
     ondrop={onDrop}
     onwheel={onWheel}
@@ -388,7 +376,7 @@
         pxPerSec={studio.pxPerSec}
         totalDuration={duration}
         scrollLeft={scrollerLeft}
-        viewportWidth={laneViewportWidth()}
+        viewportWidth={laneViewportWidth}
         {trackHeights}
         trackColors={studio.project.tracks.map((_, i) => colorFor(i))}
         onscroll={(sl) => { if (scroller) scroller.scrollLeft = Math.max(0, sl); }}
@@ -399,6 +387,7 @@
   {#if loadError}
     <div
       class="flex items-center gap-2 border-t border-red-500/40 bg-red-500/12 px-5 py-2 text-sm text-red-200"
+      role="alert"
       transition:fly={{ y: 8, duration: 150 }}
     >
       <Icon name="x" size={14} class="shrink-0 text-red-400" />

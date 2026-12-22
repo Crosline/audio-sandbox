@@ -30,6 +30,23 @@ export function clipEnd(clip: Pick<Clip, 'buffer' | 'start' | 'trimStart' | 'tri
 }
 
 /**
+ * The free space around a clip on its track: from the previous clip's end (or 0) to the next
+ * clip's start (or Infinity). Bounds an edge resize so it cannot grow over a neighbor.
+ */
+export function clipBounds(track: Pick<Track, 'clips'>, clipId: Id): { lo: number; hi: number } {
+  const clip = track.clips.find((c) => c.id === clipId);
+  let lo = 0;
+  let hi = Infinity;
+  if (!clip) return { lo, hi };
+  for (const c of track.clips) {
+    if (c.id === clipId) continue;
+    if (c.start < clip.start) lo = Math.max(lo, clipEnd(c));
+    else hi = Math.min(hi, c.start);
+  }
+  return { lo, hi };
+}
+
+/**
  * Geometry for a non-destructive edge resize. `desiredTrim` is the target trim amount
  * (seconds) measured from the named edge of the buffer; negative means grow the clip back
  * out toward the buffer's natural edge. Returns the clip's new `start`/`trimStart`/`trimEnd`.
@@ -40,31 +57,35 @@ export function clipEnd(clip: Pick<Clip, 'buffer' | 'start' | 'trimStart' | 'tri
  *   not).
  *
  * Trims are clamped to `[0, buffer.duration - opposite - MIN_CLIP_DURATION]` so the clip
- * never inverts and visible duration stays >= MIN_CLIP_DURATION. Overlap with neighbors is
- * NOT considered here — the caller applies that separately.
- *
- * The returned `start` may be negative when growing a left-trimmed clip near the timeline
- * origin; the caller must clamp to >= 0 after applying neighbor-overlap constraints.
+ * never inverts and visible duration stays >= MIN_CLIP_DURATION. Growth also stops at
+ * `bounds` (see {@link clipBounds}); without it, `start` may come back negative.
  */
 export function resizeClip(
   clip: Pick<Clip, 'buffer' | 'start' | 'trimStart' | 'trimEnd'>,
   edge: 'left' | 'right',
   desiredTrim: number,
+  bounds: { lo: number; hi: number } = { lo: -Infinity, hi: Infinity },
 ): { start: number; trimStart: number; trimEnd: number } {
   const total = clip.buffer.duration;
   const curStart = clip.trimStart ?? 0;
   const curEnd = clip.trimEnd ?? 0;
 
+  // `room` is how far the edge may still grow; never negative, so a clip that already
+  // overlaps a neighbor is left alone rather than shrunk.
   if (edge === 'right') {
+    const room = Math.max(0, bounds.hi - clipEnd(clip));
+    const minEnd = Math.max(0, curEnd - room);
     const maxEnd = Math.max(0, total - curStart - MIN_CLIP_DURATION);
-    const trimEnd = Math.min(Math.max(0, desiredTrim), maxEnd);
+    const trimEnd = Math.min(Math.max(minEnd, desiredTrim), maxEnd);
     return { start: clip.start, trimStart: curStart, trimEnd };
   }
   // left edge
+  const room = Math.max(0, clip.start - bounds.lo);
+  const minStart = Math.max(0, curStart - room);
   const maxStart = Math.max(0, total - curEnd - MIN_CLIP_DURATION);
-  const trimStart = Math.min(Math.max(0, desiredTrim), maxStart);
+  const trimStart = Math.min(Math.max(minStart, desiredTrim), maxStart);
   const delta = trimStart - curStart; // how much the left face moved
-  return { start: clip.start + delta, trimStart, trimEnd: curEnd };
+  return { start: Math.max(bounds.lo, clip.start + delta), trimStart, trimEnd: curEnd };
 }
 
 export function createTrack(name: string, clips: Clip[] = []): Track {
@@ -145,33 +166,19 @@ export function clampClipStart(track: Track, clipId: Id, desiredStart: number): 
   const dur = clipDuration(moving);
   const others = track.clips
     .filter((c) => c.id !== clipId)
-    .map((c) => ({ lo: c.start, hi: clipEnd(c) }))
-    .sort((a, b) => a.lo - b.lo);
+    .map((c) => ({ lo: c.start, hi: clipEnd(c) }));
 
-  // Does [s, s+dur) overlap any neighbor? Half-open intervals: touching edges is allowed.
-  const overlaps = (s: number): { lo: number; hi: number } | null => {
-    for (const o of others) {
-      if (s < o.hi && s + dur > o.lo) return o;
-      if (o.lo > s + dur) break; // sorted; no later neighbor can overlap
-    }
-    return null;
-  };
+  // Touching edges is allowed; the epsilon absorbs float error in `lo - dur + dur`.
+  const EPS = 1e-9;
+  const isFree = (s: number): boolean =>
+    s >= -EPS && others.every((o) => s >= o.hi - EPS || s + dur <= o.lo + EPS);
 
-  let s = Math.max(0, desiredStart);
-  // Resolve up to (others + 1) times: each resolution snaps past one blocker.
-  for (let i = 0; i <= others.length; i++) {
-    const hit = overlaps(s);
-    if (!hit) return s;
-    // Snap to the nearer edge of this blocker that the clip actually clears.
-    const leftCandidate = hit.lo - dur; // butt up on the blocker's left
-    const rightCandidate = hit.hi; // butt up on the blocker's right
-    // The left side only fits if it doesn't run past timeline 0. On a distance tie, prefer the
-    // right edge (always valid). A clamped-to-0 left candidate could still overlap, so reject it.
-    const leftFits = leftCandidate >= 0;
-    s =
-      leftFits && Math.abs(leftCandidate - s) < Math.abs(rightCandidate - s)
-        ? leftCandidate
-        : rightCandidate;
-  }
-  return s;
+  const want = Math.max(0, desiredStart);
+  if (isFree(want)) return want;
+  // The nearest legal start is flush against some neighbor's edge. Right edges come first so
+  // they win a distance tie; the last clip's right edge is always free, so one always exists.
+  const nearest = [...others.map((o) => o.hi), ...others.map((o) => o.lo - dur)]
+    .filter(isFree)
+    .reduce((best, s) => (Math.abs(s - want) < Math.abs(best - want) ? s : best));
+  return Math.max(0, nearest);
 }

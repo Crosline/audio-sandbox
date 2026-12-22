@@ -9,6 +9,7 @@
 import {
   addEffect,
   clampClipStart,
+  clipBounds,
   clipDuration,
   copySeconds,
   createClip,
@@ -20,7 +21,6 @@ import {
   fadeInSeconds,
   fadeOutSeconds,
   History,
-  insertBufferSeconds,
   moveEffect,
   projectDuration,
   removeEffect,
@@ -42,29 +42,31 @@ import {
 export interface Selection {
   trackId: string;
   clipId: string;
-  /** Selection start in seconds from the clip's own origin. */
+  /** Selection start in seconds from the clip's visible left edge (so excluding head trim). */
   start: number;
-  /** Selection end in seconds from the clip's own origin (>= start). */
+  /** Selection end, on the same scale (>= start). */
   end: number;
 }
 
-/** A buffer/move/resize edit: restore a clip's buffer (+ start/trim) on undo. */
-interface BufferEdit {
-  kind: 'buffer';
+/** A clip was edited in place (buffer, move, resize): undo puts back `clip` as it was. */
+interface ClipEdit {
+  kind: 'clip';
   trackId: string;
-  clipId: string;
-  buffer: AudioBuffer;
-  start?: number;
-  trimStart?: number;
-  trimEnd?: number;
+  clip: Clip;
 }
 /** A clip was added (e.g. paste): undo removes it, redo re-adds it. */
 interface AddClipEdit {
   kind: 'add-clip';
   trackId: string;
   clip: Clip;
-  /** Set when paste() created a new track for this clip. Undo also removes that track. */
-  createdTrackId?: string;
+  /** The (empty) track paste() created for this clip. Undo also removes that track. */
+  createdTrack?: Track;
+}
+/** A clip was deleted whole: undo re-adds it, redo removes it again. */
+interface RemoveClipEdit {
+  kind: 'remove-clip';
+  trackId: string;
+  clip: Clip;
 }
 /** A track was removed: undo re-inserts it at `index`, redo removes it again. */
 interface RemoveTrackEdit {
@@ -72,15 +74,16 @@ interface RemoveTrackEdit {
   track: Track;
   index: number;
 }
-/** A clip moved across tracks: undo returns it to `fromTrackId`@`fromStart`. */
+/** A clip moved across tracks: undo returns it to `fromTrackId`@`fromStart`, redo to `toStart`. */
 interface MoveAcrossEdit {
   kind: 'move-across';
   clipId: string;
   fromTrackId: string;
   fromStart: number;
   toTrackId: string;
-  /** Set when a new track was created for this move. Undo also removes that track. */
-  createdTrackId?: string;
+  toStart: number;
+  /** The (empty) track created for this move. Undo also removes that track. */
+  createdTrack?: Track;
 }
 /** A track's effect chain changed: undo/redo swap the whole (small) array back. */
 interface EffectsEdit {
@@ -88,7 +91,8 @@ interface EffectsEdit {
   trackId: string;
   before: EffectState[];
 }
-type Edit = BufferEdit | AddClipEdit | RemoveTrackEdit | MoveAcrossEdit | EffectsEdit;
+type StructuralEdit = AddClipEdit | RemoveClipEdit | RemoveTrackEdit | MoveAcrossEdit;
+type Edit = ClipEdit | EffectsEdit | StructuralEdit;
 
 /** Rough byte size of an AudioBuffer (Float32 samples), for the history budget. */
 function bufferBytes(buffer: AudioBuffer): number {
@@ -107,8 +111,11 @@ export class Studio {
   readonly #engine = new EngineContext();
   readonly #transport: Transport;
 
-  /** Reactive mirror of the project model. Reassigned wholesale to trigger reactivity. */
-  project = $state<Project>(createProject());
+  /**
+   * The project model. Every edit reassigns it, so `raw` is enough for reactivity and avoids
+   * wrapping the whole model in deep proxies on each change.
+   */
+  project = $state.raw<Project>(createProject());
   /** Reactive transport state + playhead, polled while playing. */
   transportState = $state<'stopped' | 'playing' | 'paused'>('stopped');
   playhead = $state(0);
@@ -139,12 +146,11 @@ export class Studio {
   readonly #history = new History<Edit>(HISTORY_LIMITS);
   /** Cut/copy place the selected slice here; paste reads it. Not reactive. */
   #clipboard: AudioBuffer | null = null;
-  /** The clip currently being drag-moved, so its moves coalesce into one history entry. */
-  #movingClipId: string | null = null;
-  /** The clip currently being drag-resized, so its resizes coalesce into one history entry. */
-  #resizingClipId: string | null = null;
-  /** The effect whose param is being drag-edited, so its updates coalesce into one history entry. */
-  #editingEffectId: string | null = null;
+  /**
+   * The open drag gesture (`move:<clipId>`, `resize:<clipId>` or `effect:<effectId>`), so its
+   * many updates coalesce into one history entry. Null between gestures.
+   */
+  #gesture: string | null = null;
   /**
    * Absolute timeline second at which a selection-audition should stop, or null when
    * playing the whole project. Read by the RAF loop; set by {@link play}.
@@ -191,10 +197,6 @@ export class Studio {
     return createContextFactory(this.#engine.context);
   }
 
-  get sampleRate(): number {
-    return this.#engine.sampleRate;
-  }
-
   // ---- project mutation (reassign to trigger Svelte reactivity) ----
 
   addTrack(name?: string): Track {
@@ -208,19 +210,18 @@ export class Studio {
     if (index < 0) return;
     const track = this.project.tracks[index]!;
     if (opts?.record !== false) {
-      this.#history.push(
-        'Delete track',
-        { kind: 'remove-track', track, index },
-        this.#editBytes({ kind: 'remove-track', track, index }),
-      );
+      const bytes = track.clips.reduce((sum, c) => sum + bufferBytes(c.buffer), 0);
+      this.#record('Delete track', { kind: 'remove-track', track, index }, bytes);
     }
     this.project = {
       ...this.project,
       tracks: this.project.tracks.filter((t) => t.id !== trackId),
     };
     this.#transport.releaseTrack(trackId);
+    this.#transport.applyTrackLevels(); // it may have been the soloed track
     if (this.lastTrackId === trackId) this.lastTrackId = null;
-    this.#refreshHistoryFlags();
+    if (this.selection?.trackId === trackId) this.clearSelection();
+    if (this.selectedClip?.trackId === trackId) this.selectedClip = null;
   }
 
   /** Replace a track (e.g. after mute/solo/volume change or editing a clip). */
@@ -296,12 +297,10 @@ export class Studio {
     const t = this.project.tracks.find((x) => x.id === trackId);
     if (!t) return;
     if (opts?.record !== false) {
-      this.#history.push('Edit effects', { kind: 'effects', trackId, before: t.effects ?? [] }, 0);
+      this.#record('Edit effects', { kind: 'effects', trackId, before: t.effects ?? [] });
     }
     this.updateTrack({ ...t, effects: next });
-    const updated = this.project.tracks.find((x) => x.id === trackId)!;
-    this.#transport.applyTrackEffects(updated, opts?.paramsOnly ?? false);
-    if (opts?.record !== false) this.#refreshHistoryFlags();
+    this.#transport.applyTrackEffects({ ...t, effects: next }, opts?.paramsOnly ?? false);
   }
 
   addEffect(trackId: string, kind: EffectKind): void {
@@ -325,27 +324,22 @@ export class Studio {
 
   /**
    * Patch one effect's params. Param drags fire this repeatedly; we coalesce them into ONE
-   * history entry per gesture (like {@link moveClip}) via {@link #editingEffectId}, and update
+   * history entry per gesture (like {@link moveClip}) via {@link #gesture}, and update
    * the live nodes in place so dragging a knob doesn't rebuild/click. Call {@link endEffectEdit}
    * on pointerup to close the gesture.
    */
   updateEffect(trackId: string, effectId: string, patch: EffectPatch): void {
     const t = this.project.tracks.find((x) => x.id === trackId);
     if (!t) return;
-    const continuing = this.#editingEffectId === effectId;
-    if (!continuing) {
-      this.#history.push(
-        'Edit effects',
-        { kind: 'effects', trackId, before: t.effects ?? [] },
-        0,
-      );
-      this.#editingEffectId = effectId;
+    const gesture = `effect:${effectId}`;
+    if (this.#gesture !== gesture) {
+      this.#record('Edit effects', { kind: 'effects', trackId, before: t.effects ?? [] });
+      this.#gesture = gesture;
     }
     this.#setTrackEffects(trackId, updateEffect(t.effects ?? [], effectId, patch), {
       record: false,
       paramsOnly: true,
     });
-    this.#refreshHistoryFlags();
   }
 
   /** Toggle an effect's bypass. Discrete (not coalesced) — each toggle is its own undo entry. */
@@ -358,7 +352,7 @@ export class Studio {
 
   /** End a param-drag gesture so the next {@link updateEffect} opens a fresh undo entry. */
   endEffectEdit(): void {
-    this.#editingEffectId = null;
+    this.#gesture = null;
   }
 
   // ---- selection + editing ----
@@ -370,56 +364,42 @@ export class Studio {
     return track && clip ? { track, clip } : undefined;
   }
 
-  /** The clip the current selection points at (if any). */
-  #selectedClip(): { track: Track; clip: Clip; sel: Selection } | undefined {
+  /**
+   * The selected range as buffer seconds [start, end), clipped to what is visible. Undefined
+   * when nothing is selected or the range is under one sample (an empty AudioBuffer is illegal).
+   */
+  #selectedRange(): { clip: Clip; sel: Selection; start: number; end: number } | undefined {
     const sel = this.selection;
-    if (!sel) return undefined;
-    const found = this.#findClip(sel.trackId, sel.clipId);
-    return found ? { ...found, sel } : undefined;
+    const clip = sel && this.#findClip(sel.trackId, sel.clipId)?.clip;
+    if (!clip) return undefined;
+    const end = Math.min(sel.end, clipDuration(clip));
+    if ((end - sel.start) * clip.buffer.sampleRate < 1) return undefined;
+    const head = clip.trimStart ?? 0; // selections are drawn from the visible left edge
+    return { clip, sel, start: head + sel.start, end: head + end };
   }
 
-  /** Replace a clip's buffer in the model (immutably). */
-  #replaceClipBuffer(trackId: string, clipId: string, buffer: AudioBuffer): void {
+  /** Replace a clip (matched by id) on a track. */
+  #replaceClip(trackId: string, clip: Clip): void {
     const track = this.project.tracks.find((t) => t.id === trackId);
     if (!track) return;
-    this.updateTrack({
-      ...track,
-      clips: track.clips.map((c) => (c.id === clipId ? { ...c, buffer } : c)),
-    });
+    this.updateTrack({ ...track, clips: track.clips.map((c) => (c.id === clip.id ? clip : c)) });
   }
 
-  /** Apply a restored BufferEdit: swap the buffer, and the start/trim too if the edit carried them. */
-  #applyBufferEdit(s: BufferEdit): void {
-    const track = this.project.tracks.find((t) => t.id === s.trackId);
-    if (!track) return;
-    this.updateTrack({
-      ...track,
-      clips: track.clips.map((c) =>
-        c.id === s.clipId
-          ? {
-              ...c,
-              buffer: s.buffer,
-              ...(s.start !== undefined ? { start: s.start } : {}),
-              ...(s.trimStart !== undefined ? { trimStart: s.trimStart } : {}),
-              ...(s.trimEnd !== undefined ? { trimEnd: s.trimEnd } : {}),
-            }
-          : c,
-      ),
-    });
-  }
-
-  /** Insert a clip onto a track (used by add-clip redo / move-across redo). */
-  #insertClip(trackId: string, clip: Clip): void {
+  /** Insert a clip onto a track, at the free slot nearest its `start`. Returns it as placed. */
+  #insertClip(trackId: string, clip: Clip): Clip {
     const track = this.project.tracks.find((t) => t.id === trackId);
-    if (!track) return;
-    this.updateTrack({ ...track, clips: [...track.clips, clip] });
+    if (!track) return clip;
+    const start = clampClipStart({ ...track, clips: [...track.clips, clip] }, clip.id, clip.start);
+    const placed = { ...clip, start };
+    this.updateTrack({ ...track, clips: [...track.clips, placed] });
+    return placed;
   }
 
-  /** Remove a clip by id from a track (used by add-clip undo / move-across). */
+  /** Remove a clip by id from a track. */
   #removeClipFrom(trackId: string, clipId: string): Clip | undefined {
-    const track = this.project.tracks.find((t) => t.id === trackId);
-    const clip = track?.clips.find((c) => c.id === clipId);
-    if (!track || !clip) return undefined;
+    const found = this.#findClip(trackId, clipId);
+    if (!found) return undefined;
+    const { track, clip } = found;
     this.updateTrack({ ...track, clips: track.clips.filter((c) => c.id !== clipId) });
     return clip;
   }
@@ -439,7 +419,7 @@ export class Studio {
     }
     const found = this.#findClip(sel.trackId, sel.clipId);
     if (!found) return;
-    const dur = found.clip.buffer.duration;
+    const dur = clipDuration(found.clip);
     const start = Math.max(0, Math.min(sel.start, sel.end));
     const end = Math.min(dur, Math.max(sel.start, sel.end));
     this.selection = { ...sel, start, end };
@@ -482,25 +462,19 @@ export class Studio {
     const { track, clip } = found;
     const next = clampClipStart(track, clipId, desiredStart);
     if (next === clip.start) return; // no-op — don't pollute history
-    const continuingDrag = this.#movingClipId === clipId;
-    if (!continuingDrag) {
-      this.#history.push(
-        'Move clip',
-        { kind: 'buffer', trackId, clipId, buffer: clip.buffer, start: clip.start },
-        bufferBytes(clip.buffer),
-      );
-      this.#movingClipId = clipId;
+    const gesture = `move:${clipId}`;
+    if (this.#gesture !== gesture) {
+      this.#record('Move clip', { kind: 'clip', trackId, clip });
+      this.#gesture = gesture;
     }
-    this.updateTrack({
-      ...track,
-      clips: track.clips.map((c) => (c.id === clipId ? { ...c, start: next } : c)),
-    });
-    this.#refreshHistoryFlags();
+    this.#replaceClip(trackId, { ...clip, start: next });
   }
 
   /** End a drag-move gesture so the next {@link moveClip} opens a fresh, separately-undoable entry. */
   endClipMove(): void {
-    this.#movingClipId = null;
+    if (this.#gesture === null) return;
+    this.#gesture = null;
+    this.#transport.refresh();
   }
 
   /**
@@ -517,28 +491,28 @@ export class Studio {
   ): void {
     if (toTrackId === fromTrackId) {
       this.moveClip(fromTrackId, clipId, desiredStart);
-      this.endClipMove(); // already clears #movingClipId
+      this.endClipMove();
       return;
     }
-    const from = this.#findClip(fromTrackId, clipId);
-    if (!from) return;
-    const fromStart = from.clip.start;
+    const dest = this.project.tracks.find((t) => t.id === toTrackId);
+    if (!dest) return;
+    // The drag previewed itself as an in-track move. Take that back first, so the whole drag
+    // is one undo step that returns the clip to where it was picked up.
+    if (this.#gesture === `move:${clipId}`) this.undo();
     const moved = this.#removeClipFrom(fromTrackId, clipId);
     if (!moved) return;
-    const dest = this.project.tracks.find((t) => t.id === toTrackId);
-    const start = dest
-      ? clampClipStart({ ...dest, clips: [...dest.clips, moved] }, moved.id, desiredStart)
-      : desiredStart;
-    this.#insertClip(toTrackId, { ...moved, start });
-    this.#history.push(
-      'Move clip to track',
-      { kind: 'move-across', clipId, fromTrackId, fromStart, toTrackId, createdTrackId: opts?.createdTrackId },
-      0,
-    );
-    this.#movingClipId = null;
-    this.lastTrackId = toTrackId;
+    const { start: toStart } = this.#insertClip(toTrackId, { ...moved, start: desiredStart });
+    this.#record('Move clip to track', {
+      kind: 'move-across',
+      clipId,
+      fromTrackId,
+      fromStart: moved.start,
+      toTrackId,
+      toStart,
+      createdTrack: opts?.createdTrackId ? dest : undefined,
+    });
     this.selectClip(toTrackId, clipId);
-    this.#refreshHistoryFlags();
+    this.#transport.refresh();
   }
 
   /**
@@ -555,13 +529,7 @@ export class Studio {
     const found = this.#findClip(trackId, clipId);
     if (!found) return;
     const { track, clip } = found;
-    const geom = resizeClip(clip, edge, desiredTrim);
-    // No-overlap clamp: growing the LEFT edge can't run into the left neighbor. Re-clamp the
-    // resulting start against the track (the moving clip's new visible duration is implied by
-    // the trim we're about to apply, so clamp a hypothetical clip with the new trim).
-    const probe = { ...track, clips: track.clips.map((c) => (c.id === clipId ? { ...c, ...geom } : c)) };
-    const clampedStart = clampClipStart(probe, clipId, geom.start);
-    const next = { ...geom, start: clampedStart };
+    const next = resizeClip(clip, edge, desiredTrim, clipBounds(track, clipId));
     if (
       next.start === clip.start &&
       next.trimStart === (clip.trimStart ?? 0) &&
@@ -569,98 +537,95 @@ export class Studio {
     ) {
       return; // no change — don't pollute history
     }
-    const continuing = this.#resizingClipId === clipId;
-    if (!continuing) {
-      this.#history.push(
-        'Resize clip',
-        {
-          kind: 'buffer',
-          trackId,
-          clipId,
-          buffer: clip.buffer,
-          start: clip.start,
-          trimStart: clip.trimStart ?? 0,
-          trimEnd: clip.trimEnd ?? 0,
-        },
-        bufferBytes(clip.buffer),
-      );
-      this.#resizingClipId = clipId;
+    const gesture = `resize:${clipId}`;
+    if (this.#gesture !== gesture) {
+      this.#record('Resize clip', { kind: 'clip', trackId, clip });
+      this.#gesture = gesture;
     }
-    this.updateTrack({
-      ...track,
-      clips: track.clips.map((c) => (c.id === clipId ? { ...c, ...next } : c)),
-    });
-    this.#refreshHistoryFlags();
+    this.#replaceClip(trackId, { ...clip, ...next });
   }
 
   /** End a drag-resize gesture so the next {@link resizeClip} opens a fresh undo entry. */
   endClipResize(): void {
-    this.#resizingClipId = null;
+    this.endClipMove();
   }
 
   /**
-   * Run a destructive buffer-op against the selected clip: snapshot the old buffer for undo,
-   * transform it, swap in the result. Length-changing edits collapse the selection to its
-   * start (the old [start,end) no longer maps onto the new buffer). The shared path for
-   * cut/delete/silence/trim/paste/fades, so undo is uniform.
+   * Run a destructive buffer-op against the selected clip: snapshot the old clip for undo,
+   * transform it, swap in the result. `start`/`end` are buffer seconds. Length-changing edits
+   * collapse the selection to its start (the old [start,end) no longer maps onto the new
+   * buffer). The shared path for cut/delete/silence/trim/fades, so undo is uniform.
    */
   #editSelectedClip(
     label: string,
-    transform: (buffer: AudioBuffer, sel: Selection, factory: BufferFactory) => AudioBuffer,
+    transform: (buffer: AudioBuffer, start: number, end: number, factory: BufferFactory) => Partial<Clip>,
     collapseSelection = true,
   ): void {
-    const target = this.#selectedClip();
+    const target = this.#selectedRange();
     if (!target) return;
-    const { clip, sel } = target;
-    const before = clip.buffer;
-    const after = transform(before, sel, this.bufferFactory);
-    this.#history.push(
-      label,
-      { kind: 'buffer', trackId: sel.trackId, clipId: sel.clipId, buffer: before },
-      bufferBytes(before),
-    );
-    this.#replaceClipBuffer(sel.trackId, sel.clipId, after);
+    const { clip, sel, start, end } = target;
+    const after = transform(clip.buffer, start, end, this.bufferFactory);
+    this.#record(label, { kind: 'clip', trackId: sel.trackId, clip }, bufferBytes(clip.buffer));
+    this.#replaceClip(sel.trackId, { ...clip, ...after });
     if (collapseSelection) this.selection = { ...sel, end: sel.start };
-    this.#refreshHistoryFlags();
+    this.#transport.refresh();
+  }
+
+  /** Remove the selected range from its clip, or the whole clip if nothing would be left. */
+  #removeSelection(label: string): void {
+    const target = this.#selectedRange();
+    if (!target) return;
+    const { clip, sel, start, end } = target;
+    const left = clipDuration(clip) - (end - start);
+    if (left * clip.buffer.sampleRate >= 1) {
+      this.#editSelectedClip(label, (buf, s, e, f) => ({ buffer: cutSeconds(buf, s, e, f).remaining }));
+      return;
+    }
+    this.#record(label, { kind: 'remove-clip', trackId: sel.trackId, clip }, bufferBytes(clip.buffer));
+    this.#removeClipFrom(sel.trackId, clip.id);
+    this.clearSelection();
+    this.#transport.refresh();
   }
 
   copy(): void {
-    const target = this.#selectedClip();
+    const target = this.#selectedRange();
     if (!target) return;
-    const { clip, sel } = target;
-    this.#setClipboard(copySeconds(clip.buffer, sel.start, sel.end, this.bufferFactory));
+    this.#clipboard = copySeconds(target.clip.buffer, target.start, target.end, this.bufferFactory);
+    this.canPaste = true;
   }
 
   cut(): void {
-    const target = this.#selectedClip();
-    if (!target) return;
-    const { clip, sel } = target;
-    this.#setClipboard(copySeconds(clip.buffer, sel.start, sel.end, this.bufferFactory));
-    this.#editSelectedClip('Cut', (buf, s, f) => cutSeconds(buf, s.start, s.end, f).remaining);
+    this.copy();
+    this.#removeSelection('Cut');
   }
 
   deleteSelection(): void {
-    this.#editSelectedClip('Delete', (buf, s, f) => cutSeconds(buf, s.start, s.end, f).remaining);
+    this.#removeSelection('Delete');
   }
 
   silence(): void {
     this.#editSelectedClip(
       'Silence',
-      (buf, s, f) => silenceRegionSeconds(buf, s.start, s.end, f),
+      (buf, s, e, f) => ({ buffer: silenceRegionSeconds(buf, s, e, f) }),
       false,
     );
   }
 
   trim(): void {
-    this.#editSelectedClip('Trim', (buf, s, f) => trimSeconds(buf, s.start, s.end, f));
+    // The new buffer is exactly the kept range, so no hidden head/tail remains.
+    this.#editSelectedClip('Trim', (buf, s, e, f) => ({
+      buffer: trimSeconds(buf, s, e, f),
+      trimStart: 0,
+      trimEnd: 0,
+    }));
   }
 
   fadeIn(): void {
-    this.#editSelectedClip('Fade in', (buf, s, f) => fadeInSeconds(buf, s.start, s.end, f), false);
+    this.#editSelectedClip('Fade in', (buf, s, e, f) => ({ buffer: fadeInSeconds(buf, s, e, f) }), false);
   }
 
   fadeOut(): void {
-    this.#editSelectedClip('Fade out', (buf, s, f) => fadeOutSeconds(buf, s.start, s.end, f), false);
+    this.#editSelectedClip('Fade out', (buf, s, e, f) => ({ buffer: fadeOutSeconds(buf, s, e, f) }), false);
   }
 
   /**
@@ -673,79 +638,61 @@ export class Studio {
     const at = this.playhead;
     const newClip = createClip(this.#clipboard, 'Pasted', at);
 
-    // Choose the target track.
-    let target: Track | undefined =
-      (this.selectedClip && this.project.tracks.find((t) => t.id === this.selectedClip!.trackId)) ||
-      (this.lastTrackId ? this.project.tracks.find((t) => t.id === this.lastTrackId) : undefined) ||
-      undefined;
+    const targetId = this.selectedClip?.trackId ?? this.lastTrackId;
+    const target = this.project.tracks.find((t) => t.id === targetId);
+    const slotFree =
+      target &&
+      Math.abs(clampClipStart({ ...target, clips: [...target.clips, newClip] }, newClip.id, at) - at) < 1e-6;
+    const createdTrack = slotFree ? undefined : this.addTrack();
+    const trackId = (createdTrack ?? target!).id;
 
-    let placed: { trackId: string; clip: Clip; createdTrackId?: string };
-    if (target) {
-      const probe = { ...target, clips: [...target.clips, newClip] };
-      const start = clampClipStart(probe, newClip.id, at);
-      if (Math.abs(start - at) < 1e-6) {
-        placed = { trackId: target.id, clip: { ...newClip, start } };
-      } else {
-        // Slot occupied → new track instead.
-        const fresh = this.addTrack();
-        placed = { trackId: fresh.id, clip: { ...newClip, start: at }, createdTrackId: fresh.id };
-      }
-    } else {
-      const fresh = this.addTrack();
-      placed = { trackId: fresh.id, clip: { ...newClip, start: at }, createdTrackId: fresh.id };
-    }
-
-    // Record BEFORE mutating (consistent with moveClip, resizeClip, #editSelectedClip)
-    this.#history.push(
-      'Paste clip',
-      { kind: 'add-clip', trackId: placed.trackId, clip: placed.clip, createdTrackId: placed.createdTrackId },
-      bufferBytes(placed.clip.buffer),
-    );
-    this.#insertClip(placed.trackId, placed.clip);
-    this.lastTrackId = placed.trackId;
-    this.selectClip(placed.trackId, placed.clip.id);
-    this.#refreshHistoryFlags();
+    const clip = this.#insertClip(trackId, newClip);
+    this.#record('Paste clip', { kind: 'add-clip', trackId, clip, createdTrack });
+    this.selectClip(trackId, clip.id);
+    this.#transport.refresh();
   }
 
   undo(): void {
-    const top = this.#history.peek();
-    if (!top) return;
-    const edit = top.state;
-    if (edit.kind === 'buffer') {
-      const target = this.#bufferTarget(edit);
-      const restored = this.#history.undo(target, bufferBytes(target.buffer));
-      if (restored) this.#applyBufferEdit(restored.state as BufferEdit);
-    } else if (edit.kind === 'effects') {
-      // Swap: stash the live chain (for redo), restore the snapshotted prior chain.
-      const live: EffectsEdit = { kind: 'effects', trackId: edit.trackId, before: this.#liveEffects(edit.trackId) };
-      const restored = this.#history.undo(live, 0);
-      if (restored) this.#applyEffectsEdit(restored.state as EffectsEdit);
-    } else {
-      // Structural: apply the inverse, then move the same entry to the redo stack.
-      this.#applyInverse(edit);
-      this.#history.undo(edit, this.#editBytes(edit));
-    }
-    this.#refreshHistoryFlags();
+    this.#step('undo');
   }
 
   redo(): void {
-    const top = this.#history.peekRedo();
-    if (!top) return;
-    const edit = top.state as Edit;
-    if (edit.kind === 'buffer') {
-      const target = this.#bufferTarget(edit);
-      const restored = this.#history.redo(target, bufferBytes(target.buffer));
-      if (restored) this.#applyBufferEdit(restored.state as BufferEdit);
-    } else if (edit.kind === 'effects') {
-      const live: EffectsEdit = { kind: 'effects', trackId: edit.trackId, before: this.#liveEffects(edit.trackId) };
-      const restored = this.#history.redo(live, 0);
-      if (restored) this.#applyEffectsEdit(restored.state as EffectsEdit);
-    } else {
-      // Structural: apply forward, then move the same entry to the undo stack.
-      this.#applyForward(edit);
-      this.#history.redo(edit, this.#editBytes(edit));
+    this.#step('redo');
+  }
+
+  /** Apply the top undo/redo entry and stash its counterpart on the opposite stack. */
+  #step(dir: 'undo' | 'redo'): void {
+    const edit = (dir === 'undo' ? this.#history.peek() : this.#history.peekRedo())?.state;
+    if (!edit) return;
+    this.#gesture = null; // a drag still in progress continues as a new entry
+    let stash: Edit = edit;
+    let bytes = 0;
+    switch (edit.kind) {
+      case 'clip': {
+        const live = this.#findClip(edit.trackId, edit.clip.id)?.clip ?? edit.clip;
+        stash = { ...edit, clip: live };
+        if (live.buffer !== edit.clip.buffer) bytes = bufferBytes(live.buffer);
+        this.#replaceClip(edit.trackId, edit.clip);
+        break;
+      }
+      case 'effects':
+        stash = { ...edit, before: this.#liveEffects(edit.trackId) };
+        this.#setTrackEffects(edit.trackId, edit.before, { record: false });
+        break;
+      case 'remove-clip':
+        bytes = bufferBytes(edit.clip.buffer);
+        this.#applyStructural(edit, dir);
+        break;
+      case 'remove-track':
+        bytes = edit.track.clips.reduce((sum, c) => sum + bufferBytes(c.buffer), 0);
+        this.#applyStructural(edit, dir);
+        break;
+      default:
+        this.#applyStructural(edit, dir);
     }
+    this.#history[dir](stash, bytes);
     this.#refreshHistoryFlags();
+    if (edit.kind !== 'effects') this.#transport.refresh();
   }
 
   /** The live effect chain for a track (a copy, for snapshotting), or [] if the track is gone. */
@@ -754,110 +701,65 @@ export class Studio {
     return t ? [...(t.effects ?? [])] : [];
   }
 
-  /** Apply a restored EffectsEdit: write the chain back to the model + rebuild the live graph. */
-  #applyEffectsEdit(edit: EffectsEdit): void {
-    this.#setTrackEffects(edit.trackId, edit.before, { record: false });
-  }
-
-  /** Apply the UNDO direction of a structural edit. */
-  #applyInverse(edit: Exclude<Edit, BufferEdit | EffectsEdit>): void {
+  /** Undo or redo an edit that adds, removes or re-parents a clip or track. */
+  #applyStructural(edit: StructuralEdit, dir: 'undo' | 'redo'): void {
+    const undoing = dir === 'undo';
     switch (edit.kind) {
       case 'add-clip':
-        this.#removeClipFrom(edit.trackId, edit.clip.id);
-        if (edit.createdTrackId) {
-          // The paste created this track; undo must also remove it.
-          this.removeTrack(edit.createdTrackId, { record: false });
+        if (undoing) {
+          this.#removeClipFrom(edit.trackId, edit.clip.id);
+          this.#dropCreatedTrack(edit.createdTrack);
+        } else {
+          this.#restoreCreatedTrack(edit.createdTrack);
+          this.#insertClip(edit.trackId, edit.clip);
         }
+        break;
+      case 'remove-clip':
+        if (undoing) this.#insertClip(edit.trackId, edit.clip);
+        else this.#removeClipFrom(edit.trackId, edit.clip.id);
         break;
       case 'remove-track':
-        this.#insertTrackAt(edit.track, edit.index);
+        if (undoing) this.#insertTrackAt(edit.track, edit.index);
+        else this.removeTrack(edit.track.id, { record: false });
         break;
       case 'move-across': {
-        const moved = this.#removeClipFrom(edit.toTrackId, edit.clipId);
-        if (moved) this.#insertClip(edit.fromTrackId, { ...moved, start: edit.fromStart });
-        if (edit.createdTrackId) {
-          this.removeTrack(edit.createdTrackId, { record: false });
-        }
+        if (!undoing) this.#restoreCreatedTrack(edit.createdTrack);
+        const [from, to, start] = undoing
+          ? [edit.toTrackId, edit.fromTrackId, edit.fromStart]
+          : [edit.fromTrackId, edit.toTrackId, edit.toStart];
+        const moved = this.#removeClipFrom(from, edit.clipId);
+        if (moved) this.#insertClip(to, { ...moved, start });
+        if (undoing) this.#dropCreatedTrack(edit.createdTrack);
         break;
       }
     }
   }
 
-  /** Apply the REDO direction of a structural edit. */
-  #applyForward(edit: Exclude<Edit, BufferEdit | EffectsEdit>): void {
-    switch (edit.kind) {
-      case 'add-clip':
-        if (edit.createdTrackId) {
-          // Redo must recreate the track if it was created by paste.
-          // Only insert if not already present (idempotent guard).
-          if (!this.project.tracks.find((t) => t.id === edit.createdTrackId)) {
-            this.#insertTrackAt(
-              { id: edit.createdTrackId, name: 'Track', clips: [], gain: 1, pan: 0, muted: false, soloed: false },
-              this.project.tracks.length,
-            );
-          }
-        }
-        this.#insertClip(edit.trackId, edit.clip);
-        break;
-      case 'remove-track':
-        this.removeTrack(edit.track.id, { record: false });
-        break;
-      case 'move-across': {
-        if (edit.createdTrackId) {
-          // Redo must recreate the track if it was created by the drop.
-          // Only insert if not already present (idempotent guard).
-          if (!this.project.tracks.find((t) => t.id === edit.createdTrackId)) {
-            this.#insertTrackAt(
-              { id: edit.createdTrackId, name: 'Track', clips: [], gain: 1, pan: 0, muted: false, soloed: false },
-              this.project.tracks.length,
-            );
-          }
-        }
-        const moved = this.#removeClipFrom(edit.fromTrackId, edit.clipId);
-        if (moved) {
-          const dest = this.project.tracks.find((t) => t.id === edit.toTrackId);
-          const start = dest
-            ? clampClipStart({ ...dest, clips: [...dest.clips, moved] }, moved.id, edit.fromStart)
-            : edit.fromStart;
-          this.#insertClip(edit.toTrackId, { ...moved, start });
-        }
-        break;
-      }
+  /** Undo a track an edit created — unless files were imported onto it since. */
+  #dropCreatedTrack(created: Track | undefined): void {
+    const live = created && this.project.tracks.find((t) => t.id === created.id);
+    if (live?.clips.length === 0) this.removeTrack(live.id, { record: false });
+  }
+
+  #restoreCreatedTrack(created: Track | undefined): void {
+    if (created && !this.project.tracks.some((t) => t.id === created.id)) {
+      this.#insertTrackAt(created, this.project.tracks.length);
     }
   }
 
-  /** Rough byte size of a structural edit, for the history budget. */
-  #editBytes(edit: Edit): number {
-    if (edit.kind === 'buffer') return bufferBytes(edit.buffer);
-    if (edit.kind === 'add-clip') return bufferBytes(edit.clip.buffer);
-    if (edit.kind === 'remove-track')
-      return edit.track.clips.reduce((s, c) => s + bufferBytes(c.buffer), 0);
-    return 0; // move-across carries no buffer
-  }
-
-  /** The live BufferEdit snapshot to stash when undoing a buffer edit. */
-  #bufferTarget(edit: BufferEdit): BufferEdit {
-    const found = this.#findClip(edit.trackId, edit.clipId);
-    const clip = found?.clip;
-    return {
-      kind: 'buffer',
-      trackId: edit.trackId,
-      clipId: edit.clipId,
-      buffer: clip?.buffer ?? edit.buffer,
-      start: clip?.start,
-      trimStart: clip?.trimStart ?? 0,
-      trimEnd: clip?.trimEnd ?? 0,
-    };
+  /**
+   * Record an undo entry. `bytes` is the audio only this entry keeps alive: 0 when the clip's
+   * buffer is still in the project, so moving a long clip doesn't evict real edits.
+   */
+  #record(label: string, edit: Edit, bytes = 0): void {
+    this.#gesture = null;
+    this.#history.push(label, edit, bytes);
+    this.#refreshHistoryFlags();
   }
 
   #refreshHistoryFlags(): void {
     this.canUndo = this.#history.canUndo;
     this.canRedo = this.#history.canRedo;
-  }
-
-  #setClipboard(buffer: AudioBuffer): void {
-    this.#clipboard = buffer;
-    this.canPaste = true;
   }
 
   /**
@@ -868,7 +770,7 @@ export class Studio {
     const arrayBuffer = await file.arrayBuffer();
     // decodeAudioData detaches the ArrayBuffer; slice() hands it a private copy.
     const audio = await this.#engine.context.decodeAudioData(arrayBuffer.slice(0));
-    if (audio.length === 0) throw new Error(`"${file.name}" decoded to an empty buffer`);
+    if (audio.length === 0) throw new Error('decoded to an empty buffer');
 
     let target = opts?.trackId
       ? this.project.tracks.find((t) => t.id === opts.trackId)
@@ -879,19 +781,11 @@ export class Studio {
     if (target.clips.length === 0) {
       const baseName = file.name.replace(/\.[^.]+$/, '');
       this.renameTrack(target.id, baseName);
-      // Re-fetch after mutation (updateTrack reassigns project).
-      target = this.project.tracks.find((t) => t.id === target!.id)!;
     }
 
-    // Build the clip, then clamp its start so it never overlaps existing clips on the track.
-    const clip = createClip(audio, file.name, opts?.start ?? 0);
-    const withClip = { ...target, clips: [...target.clips, clip] };
-    const start = clampClipStart(withClip, clip.id, opts?.start ?? 0);
-    this.updateTrack({
-      ...withClip,
-      clips: withClip.clips.map((c) => (c.id === clip.id ? { ...c, start } : c)),
-    });
-    return { ...clip, start };
+    const clip = this.#insertClip(target.id, createClip(audio, file.name, opts?.start ?? 0));
+    this.#transport.refresh();
+    return clip;
   }
 
   // ---- transport ----
@@ -899,10 +793,12 @@ export class Studio {
   async play(): Promise<void> {
     // Auditioning a selection: seek to its start and arrange to stop at its end. Times are
     // absolute on the timeline (clip origin + selection offset), matching the RAF position.
-    const target = this.#selectedClip();
-    if (target && target.sel.end > target.sel.start) {
-      this.#seekTransport(target.clip.start + target.sel.start); // seek transport only, keep selection
-      this.#playRangeEnd = target.clip.start + target.sel.end; // set after seek clears it
+    const target = this.#selectedRange();
+    if (target) {
+      const { clip, start, end } = target;
+      const origin = clip.start - (clip.trimStart ?? 0); // where buffer second 0 sits
+      this.#seekTransport(origin + start); // seek transport only, keep selection
+      this.#playRangeEnd = origin + end; // set after seek clears it
     } else {
       this.#playRangeEnd = null;
     }
@@ -922,7 +818,7 @@ export class Studio {
   /** Move the playhead WITHOUT touching the object-selection. Internal. */
   #seekTransport(seconds: number): void {
     this.#transport.seek(seconds);
-    this.playhead = seconds;
+    this.playhead = seconds; // may sit past the project end, where the transport clamps
     this.#playRangeEnd = null;
   }
 

@@ -3,6 +3,7 @@ import { makeMono } from '../test-helpers.js';
 import {
   anyTrackSoloed,
   clampClipStart,
+  clipBounds,
   clipDuration,
   clipEnd,
   createClip,
@@ -249,5 +250,43 @@ describe('resizeClip', () => {
     const r = resizeClip(clip, 'left', 0); // grow back to buffer origin
     expect(r.trimStart).toBeCloseTo(0);
     expect(r.start).toBeCloseTo(-0.1); // negative — caller responsibility to clamp
+  });
+});
+
+describe('clampClipStart with a gap too small for the clip', () => {
+  it('never returns an overlapping start', () => {
+    const sec = (n: number) => makeMono(new Array(8000 * n).fill(0), 8000);
+    const a = createClip(sec(1), 'A', 0); // [0,1)
+    const b = createClip(sec(2), 'B', 1.5); // [1.5,3.5) — the 0.5s gap cannot hold 1s
+    const moving = createClip(sec(1), 'M', 9);
+    const track = createTrack('t', [a, b, moving]);
+    expect(clampClipStart(track, moving.id, 1.2)).toBeCloseTo(3.5);
+  });
+});
+
+describe('resizeClip within clipBounds', () => {
+  const buf = () => makeMono(new Array(16000).fill(0), 8000); // 2.0s
+
+  it('the right edge stops at the next clip and the clip stays put', () => {
+    const clip = { ...createClip(buf(), 'a', 0), trimEnd: 1.5 }; // visible [0,0.5)
+    const track = createTrack('t', [clip, createClip(buf(), 'n', 1)]);
+    const r = resizeClip(clip, 'right', 0, clipBounds(track, clip.id));
+    expect(r.start).toBe(0);
+    expect(r.trimEnd).toBeCloseTo(1); // visible [0,1)
+  });
+
+  it('the left edge stops at the previous clip without shifting the audio', () => {
+    const prev = { ...createClip(buf(), 'p', 0), trimEnd: 1 }; // [0,1)
+    const clip = { ...createClip(buf(), 'a', 1.5), trimStart: 1 };
+    const r = resizeClip(clip, 'left', 0, clipBounds(createTrack('t', [prev, clip]), clip.id));
+    expect(r.start).toBeCloseTo(1);
+    expect(r.trimStart).toBeCloseTo(0.5);
+  });
+
+  it('the left edge stops at the timeline origin', () => {
+    const clip = { ...createClip(buf(), 'a', 0.25), trimStart: 1 };
+    const r = resizeClip(clip, 'left', 0, clipBounds(createTrack('t', [clip]), clip.id));
+    expect(r.start).toBe(0);
+    expect(r.trimStart).toBeCloseTo(0.75);
   });
 });

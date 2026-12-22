@@ -52,7 +52,7 @@ function setParam(param: AudioParam, value: number, ctx: BaseAudioContext, immed
 interface EffectCore {
   input: AudioNode;
   output: AudioNode;
-  update(state: EffectState, ctx: BaseAudioContext, immediate: boolean): void;
+  update(state: EffectState, immediate: boolean): void;
   nodes: AudioNode[];
 }
 
@@ -67,7 +67,7 @@ function buildCore(ctx: BaseAudioContext, state: EffectState): EffectCore {
         setParam(node.Q, s.q, ctx, im);
       };
       apply(state, true);
-      return { input: node, output: node, update: (s, _c, im) => apply(s, im), nodes: [node] };
+      return { input: node, output: node, update: apply, nodes: [node] };
     }
     case 'distortion': {
       const node = ctx.createWaveShaper();
@@ -81,7 +81,7 @@ function buildCore(ctx: BaseAudioContext, state: EffectState): EffectCore {
         }
       };
       apply(state);
-      return { input: node, output: node, update: (s) => apply(s), nodes: [node] };
+      return { input: node, output: node, update: apply, nodes: [node] };
     }
     case 'delay': {
       // input → delay → feedback → (back into delay); the delayed signal is the core output.
@@ -95,7 +95,7 @@ function buildCore(ctx: BaseAudioContext, state: EffectState): EffectCore {
         setParam(feedback.gain, Math.min(0.95, Math.max(0, s.feedback)), ctx, im);
       };
       apply(state, true);
-      return { input: delay, output: delay, update: (s, _c, im) => apply(s, im), nodes: [delay, feedback] };
+      return { input: delay, output: delay, update: apply, nodes: [delay, feedback] };
     }
     case 'eq': {
       const low = ctx.createBiquadFilter();
@@ -117,7 +117,7 @@ function buildCore(ctx: BaseAudioContext, state: EffectState): EffectCore {
         setParam(high.gain, s.high, ctx, im);
       };
       apply(state, true);
-      return { input: low, output: high, update: (s, _c, im) => apply(s, im), nodes: [low, mid, high] };
+      return { input: low, output: high, update: apply, nodes: [low, mid, high] };
     }
   }
 }
@@ -149,7 +149,7 @@ export function buildEffect(ctx: BaseAudioContext, state: EffectState): BuiltEff
     input,
     output,
     update(s, immediate = false): void {
-      core.update(s, ctx, immediate);
+      core.update(s, immediate);
       applyMix(s, immediate);
     },
     dispose(): void {
