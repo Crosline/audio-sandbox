@@ -58,16 +58,10 @@
     for (let i = 0; i < project.tracks.length; i++) {
       const track = project.tracks[i]!;
       const th = trackHeights.get(track.id) ?? 110;
-      const color = trackColors[i] ?? '#7c5cff';
       const ty = yOffset * scaleY;
-      const th2 = th * scaleY;
+      const th2 = th * scaleY - 1; // 1px of ink between tracks
 
-      // Track background band.
-      ctx.fillStyle = color + '40'; // ~25% opacity
-      ctx.fillRect(0, ty, W, th2);
-
-      // Clips.
-      ctx.fillStyle = color + 'b3'; // ~70% opacity
+      ctx.fillStyle = trackColors[i]!;
       for (const clip of track.clips) {
         const cx = clip.start * pxPerSec * scaleX;
         const cw = Math.max(1, clipDuration(clip) * pxPerSec * scaleX);
@@ -77,18 +71,15 @@
       yOffset += th;
     }
 
-    // Viewport rectangle. CSS variables don't work in canvas strokeStyle — read the
-    // resolved value from the element's computed style instead.
+    // Viewport rectangle: a paper line in an ink casing, so it reads over any track color.
     const vx = Math.max(0, scrollLeft * scaleX);
     const vw = Math.min(W - vx, viewportWidth * scaleX);
-    const accentColor =
-      getComputedStyle(canvas).getPropertyValue('--color-accent').trim() || '#e0242a';
-    // Fill with accent at ~8% alpha before stroking.
-    ctx.fillStyle = accentColor + '14'; // ~8% = 0x14/0xff ≈ 8%
-    ctx.fillRect(vx + 0.5, 0.5, Math.max(2, vw - 1), H - 1);
-    ctx.strokeStyle = accentColor;
-    ctx.lineWidth = 1;
-    ctx.strokeRect(vx + 0.5, 0.5, Math.max(2, vw - 1), H - 1);
+    const css = getComputedStyle(canvas);
+    for (const [name, lineWidth] of [['--color-ink', 6], ['--color-paper', 2]] as const) {
+      ctx.strokeStyle = css.getPropertyValue(name);
+      ctx.lineWidth = lineWidth;
+      ctx.strokeRect(vx + 1, 1, Math.max(2, vw - 2), H - 2);
+    }
   }
 
   function pointerToScrollLeft(offsetX: number): number {
@@ -114,11 +105,7 @@
 </script>
 
 {#if project.tracks.length > 0}
-  <div
-    class="fixed bottom-25 right-3 z-30 overflow-hidden rounded-lg border border-[var(--color-border-bright)]
-           bg-[var(--color-surface)]/85 backdrop-blur-sm shadow-[0_8px_24px_rgba(0,0,0,0.45)]"
-    style="width: {W}px; height: {H}px"
-  >
+  <div class="absolute max-sm:hidden right-4 bottom-4 z-30 border border-rule-ink bg-ink">
     <canvas
       bind:this={canvas}
       width={W}

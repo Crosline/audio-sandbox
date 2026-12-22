@@ -243,37 +243,27 @@
   }
 </script>
 
-<div class="flex flex-col" data-track-id={track.id}>
+<div class="flex flex-col" data-track-id={track.id} style="--track: {color}">
   <!-- main track row: header + lane side by side -->
   <div class="flex">
     <!-- Track header — pinned to the left while the lane scrolls horizontally. -->
     <div
-      class="relative sticky left-0 z-20 flex w-52 shrink-0 flex-col border-r border-[var(--color-border)] group overflow-hidden"
-      style="height: {trackHeight}px; background: linear-gradient(to bottom, var(--color-surface-2), var(--color-surface));"
+      class="group sticky left-0 z-20 flex w-52 shrink-0 flex-col justify-center gap-1 border-r border-rule-ink bg-ink px-3"
+      style="height: {trackHeight}px"
     >
-      <!-- Color spine: 3px full-height strip in the track color -->
-      <div
-        class="absolute inset-y-0 left-0 w-[3px]"
-        style="background-color: {color}"
-      ></div>
-
-      <!-- Row 1: editable name + delete -->
-      <div class="flex items-center gap-1 pl-3 pr-2 pt-2">
+      <!-- Row 1: color swatch + editable name + delete -->
+      <div class="flex items-center gap-1">
+        <span class="h-3 w-3 shrink-0 bg-(--track)"></span>
         <input
           type="text"
-          class="min-w-0 flex-1 rounded bg-transparent px-1 py-0.5 text-sm font-medium
-                 outline-none ring-0 hover:border hover:border-[var(--color-border-bright)]
-                 focus:border focus:border-[var(--color-accent)] focus:ring-0
-                 transition truncate text-[var(--color-text)]"
+          class="min-w-0 flex-1 truncate rounded-control border border-transparent bg-transparent px-1 text-sm font-semibold hover:border-rule-ink"
           aria-label="Track name"
           bind:value={editName}
           onblur={commitName}
           onkeydown={(e) => { if (e.key === 'Enter') { e.preventDefault(); (e.currentTarget as HTMLInputElement).blur(); } }}
         />
         <button
-          class="grid h-6 w-6 shrink-0 place-items-center rounded text-xs font-semibold
-                 opacity-0 transition group-hover:opacity-100 focus-visible:opacity-100
-                 bg-[var(--color-surface-3)] text-[var(--color-muted)] hover:text-[var(--color-accent)]"
+          class="grid h-6 w-6 shrink-0 place-items-center rounded-control text-paper-muted opacity-0 group-hover:opacity-100 hover:bg-red-deep hover:text-paper focus-visible:opacity-100"
           title="Delete track"
           aria-label="Delete track"
           data-testid="delete-track"
@@ -284,8 +274,8 @@
       </div>
 
       <!-- Row 2: Volume -->
-      <div class="flex items-center gap-1 pl-3 pr-2 pt-1">
-        <span class="w-6 shrink-0 text-[10px] uppercase tracking-wide text-[var(--color-muted)]">VOL</span>
+      <div class="flex items-center gap-2">
+        <span class="w-6 shrink-0 text-[11px] font-semibold text-paper-muted">VOL</span>
         <input
           type="range"
           min="0"
@@ -297,14 +287,14 @@
           oninput={(e) => onGainInput(Number(e.currentTarget.value))}
           ondblclick={resetGain}
         />
-        <span class="w-16 shrink-0 text-left text-[10px] font-mono tabular-nums text-[var(--color-muted)]">
+        <span class="w-12 shrink-0 text-right text-[11px] font-semibold text-paper-muted">
           {gainToDb(track.gain)}
         </span>
       </div>
 
       <!-- Row 3: Pan L/R -->
-      <div class="flex items-center gap-1 pl-3 pr-2 pt-1 pb-2">
-        <span class="w-6 shrink-0 text-[10px] uppercase tracking-wide text-[var(--color-muted)]">L/R</span>
+      <div class="flex items-center gap-2">
+        <span class="w-6 shrink-0 text-[11px] font-semibold text-paper-muted">L/R</span>
         <input
           type="range"
           min="-1"
@@ -316,27 +306,27 @@
           oninput={(e) => onPanInput(Number(e.currentTarget.value))}
           ondblclick={resetPan}
         />
-        <span class="w-10 shrink-0 text-left text-[10px] font-mono tabular-nums text-[var(--color-muted)]">
+        <span class="w-12 shrink-0 text-right text-[11px] font-semibold text-paper-muted">
           {panLabel(track.pan)}
         </span>
       </div>
 
       <!-- Row 4: M / S buttons -->
-      <div class="flex items-center gap-1 pl-3 pr-2 pb-2">
+      <div class="flex items-center gap-1">
         <button
-          class="grid h-6 w-6 place-items-center rounded text-xs font-semibold transition
+          class="grid h-6 w-7 place-items-center rounded-control border text-xs font-bold
             {track.muted
-              ? 'bg-[#ffc145] text-black'
-              : 'border border-[var(--color-border-bright)] bg-transparent text-[var(--color-muted)] hover:text-[var(--color-text)]'}"
+              ? 'border-red-deep bg-red-deep text-paper'
+              : 'border-rule-ink text-paper-muted hover:border-paper-muted hover:text-paper'}"
           title="Mute"
           aria-pressed={track.muted}
           onclick={() => studio.toggleMute(track.id)}
         >M</button>
         <button
-          class="grid h-6 w-6 place-items-center rounded text-xs font-semibold transition
+          class="grid h-6 w-7 place-items-center rounded-control border text-xs font-bold
             {track.soloed
-              ? 'bg-[#38bdf8] text-black'
-              : 'border border-[var(--color-border-bright)] bg-transparent text-[var(--color-muted)] hover:text-[var(--color-text)]'}"
+              ? 'border-paper bg-paper text-ink'
+              : 'border-rule-ink text-paper-muted hover:border-paper-muted hover:text-paper'}"
           title="Solo"
           aria-pressed={track.soloed}
           onclick={() => studio.toggleSolo(track.id)}
@@ -347,7 +337,7 @@
     <!-- Waveform lane — full track width; clips are positioned boxes. Background click seeks. -->
     <div
       bind:this={lane}
-      class="relative bg-[var(--color-bg)] {track.clips.length ? 'cursor-text' : ''}"
+      class="relative {track.clips.length ? 'cursor-text' : ''}"
       style="height: {trackHeight}px; width: {laneWidth}px"
       data-lane
       role="presentation"
@@ -359,35 +349,31 @@
       {#each track.clips as clip (clip.id)}
         {@const objSel = isObjectSelected(clip.id)}
         <div
-          class="absolute inset-y-0 overflow-hidden rounded-md {objSel ? 'cursor-grab' : 'group/clip hover:border-opacity-70'}"
-          style="left: {studio.timeToPx(clip.start)}px; width: {studio.timeToPx(clipDuration(clip))}px;
-            background-color: {color}12;
-            border: 1px solid {objSel ? color : color + '59'};
-            {objSel ? `box-shadow: 0 0 0 1px ${color}, 0 0 14px ${color}55;` : ''}"
+          class="absolute inset-y-0 overflow-hidden rounded-control border bg-[color-mix(in_srgb,var(--track)_10%,var(--color-ink))]
+            {objSel
+              ? 'cursor-grab border-paper outline-2 -outline-offset-2 outline-paper'
+              : 'border-[color-mix(in_srgb,var(--track)_45%,var(--color-ink))] hover:border-(--track)'}"
+          style="left: {studio.timeToPx(clip.start)}px; width: {studio.timeToPx(clipDuration(clip))}px"
           data-testid="clip"
           data-clip-id={clip.id}
           role="presentation"
           onpointerdown={(e) => onClipPointerDown(e, clip)}
-          onmouseenter={(e) => { if (!objSel) (e.currentTarget as HTMLElement).style.borderColor = color + 'b3'; }}
-          onmouseleave={(e) => { if (!objSel) (e.currentTarget as HTMLElement).style.borderColor = color + '59'; }}
         >
-          <div class="absolute inset-y-0" style="left: {-studio.timeToPx(clip.trimStart ?? 0)}px">
-            <Waveform buffer={clip.buffer} width={studio.timeToPx(clip.buffer.duration)} {color} height={trackHeight} />
-          </div>
+          <!-- Selected range: a flat field behind the waveform, which is drawn on clear canvas. -->
           {#if selFor(clip.id)}
             {@const sel = selFor(clip.id)!}
             <div
-              class="pointer-events-none absolute inset-y-0"
+              class="pointer-events-none absolute inset-y-0 border-x border-paper bg-[color-mix(in_srgb,var(--track)_30%,var(--color-ink))]"
               data-testid="selection"
               style="left: {studio.timeToPx(sel.start)}px; width: {Math.max(
                 1,
                 studio.timeToPx(sel.end - sel.start),
-              )}px;
-              background: rgba(255,255,255,0.14);
-              border-left: 1px solid rgba(224,36,42,0.9);
-              border-right: 1px solid rgba(224,36,42,0.9);"
+              )}px"
             ></div>
           {/if}
+          <div class="absolute inset-y-0" style="left: {-studio.timeToPx(clip.trimStart ?? 0)}px">
+            <Waveform buffer={clip.buffer} width={studio.timeToPx(clip.buffer.duration)} {color} height={trackHeight} />
+          </div>
           <!-- edge resize handles -->
           <div
             class="absolute inset-y-0 left-0 w-1.5 cursor-ew-resize"
@@ -407,7 +393,7 @@
   </div>
   <!-- Resize handle: drag down >32px → 160px, drag up >32px → 110px -->
   <div
-    class="h-1 cursor-ns-resize border-b border-[var(--color-border)] transition-colors hover:bg-[rgba(224,36,42,0.4)]"
+    class="h-1 cursor-ns-resize border-b border-rule-ink hover:bg-paper-muted"
     role="separator"
     aria-label="Resize track"
     onpointerdown={onResizeHandlePointerDown}

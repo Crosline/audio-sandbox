@@ -1,5 +1,5 @@
 <script lang="ts">
-  // SIGNAL icon set — 24×24 stroke glyphs (lucide-derived geometry), drawn at
+  // Icon set — 24×24 stroke glyphs (lucide-derived geometry), drawn at
   // small sizes with currentColor so buttons tint them via text color.
   export type IconName =
     | 'play'
@@ -17,7 +17,6 @@
     | 'zoom-in'
     | 'zoom-out'
     | 'fit'
-    | 'sparkles'
     | 'power'
     | 'chevron-up'
     | 'chevron-down'
@@ -60,12 +59,6 @@
     'zoom-out': [{ d: 'M11 19a8 8 0 1 0 0-16 8 8 0 0 0 0 16z' }, { d: 'm21 21-4.3-4.3M8 11h6' }],
     fit: [
       { d: 'M8 3H5a2 2 0 0 0-2 2v3M16 3h3a2 2 0 0 1 2 2v3M8 21H5a2 2 0 0 1-2-2v-3M16 21h3a2 2 0 0 0 2-2v-3' },
-    ],
-    sparkles: [
-      {
-        d: 'M9.9 3.1c.1-.4.7-.4.8 0l1.2 3.6a2 2 0 0 0 1.3 1.3l3.6 1.2c.4.1.4.7 0 .8l-3.6 1.2a2 2 0 0 0-1.3 1.3l-1.2 3.6c-.1.4-.7.4-.8 0l-1.2-3.6a2 2 0 0 0-1.3-1.3L3.8 10c-.4-.1-.4-.7 0-.8l3.6-1.2a2 2 0 0 0 1.3-1.3l1.2-3.6z',
-      },
-      { d: 'M19 14v4m2-2h-4' },
     ],
     power: [{ d: 'M12 2v9' }, { d: 'M18.36 6.64a9 9 0 1 1-12.72 0' }],
     'chevron-up': [{ d: 'm6 15 6-6 6 6' }],

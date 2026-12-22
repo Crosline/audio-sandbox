@@ -19,9 +19,9 @@
   // same Studio the UI already drives.
   (globalThis as unknown as { __studio?: Studio }).__studio = studio;
 
-  // Track accent colors cycle through the SIGNAL spectrum palette.
-  // Warm/cool alternation so adjacent tracks are instantly distinguishable.
-  const TRACK_COLORS = ['#ff6b3d', '#38bdf8', '#ffc145', '#3ddc97', '#a78bfa', '#f472b6'];
+  // Flat inks, each at least 3:1 on the ink ground and on its own selection field.
+  // No amber or red: amber is the playhead, red is the brand.
+  const TRACK_COLORS = ['#f2efe6', '#6b7fb5', '#2f9e6b', '#d98a7a', '#4fa3a5', '#a488c9'];
   function colorFor(index: number): string {
     return TRACK_COLORS[index % TRACK_COLORS.length]!;
   }
@@ -32,6 +32,11 @@
   let loadError = $state<string | null>(null);
   let fileInput: HTMLInputElement;
   let scroller: HTMLElement;
+
+  // Bar heights (%) of the idle waveform on the empty screen: three decaying hits.
+  const IDLE_BARS = Array.from({ length: 72 }, (_, i) =>
+    Math.round(4 + 96 * Math.exp(-(i % 24) / 7) * (0.55 + 0.45 * Math.abs(Math.cos((i % 24) * (2 + i / 90))))),
+  );
 
   /** Current horizontal scroll offset of the timeline scroller (CSS px). */
   let scrollerLeft = $state(0);
@@ -223,21 +228,16 @@
   ondrop={(e) => e.preventDefault()}
 />
 
-<div class="flex h-full flex-col">
-  <!-- Header: slim top bar ~h-12 -->
-  <header
-    class="flex h-12 items-center gap-3 border-b border-[var(--color-border)] bg-[var(--color-surface)] px-4 shadow-[inset_0_1px_0_rgba(255,255,255,0.04)]"
-  >
-    <!-- Left cluster: Logo + wordmark + project name -->
-    <div class="flex items-center gap-2.5">
-      <Logo playing={studio.transportState === 'playing'} size={30} />
-      <h1 class="flex items-center gap-1 text-[13px] font-semibold uppercase tracking-[0.18em]">
-        <span class="text-[var(--color-text)]">AUDIO</span><span class="text-[var(--color-accent)]">SANDBOX</span>
-      </h1>
+<div class="flex h-full flex-col overflow-y-auto">
+  <header class="flex min-h-14 shrink-0 flex-wrap items-center gap-x-5 gap-y-2 border-b border-rule-ink px-4 py-2">
+    <!-- Left cluster: logo + wordmark + project name -->
+    <div class="flex items-center gap-3">
+      <Logo playing={studio.transportState === 'playing'} size={32} />
+      <h1 class="head text-xl whitespace-nowrap">Audio Sandbox</h1>
       <!-- Editable project name — ghost input style. No type attr: E2E locates the
            track-name input via `input[type="text"]` .first(), which must not match this. -->
       <input
-        class="ml-1 w-36 rounded border border-transparent bg-transparent px-1.5 py-0.5 text-sm text-[var(--color-muted)] transition-all duration-150 placeholder:text-[var(--color-muted)] hover:border-[var(--color-border)] hover:text-[var(--color-text)] focus:border-[var(--color-border-bright)] focus:bg-[var(--color-surface-2)] focus:text-[var(--color-text)] focus:outline-none"
+        class="ml-1 w-36 rounded-control border border-transparent bg-transparent px-2 py-1 text-sm text-paper-muted hover:border-rule-ink hover:text-paper focus:text-paper"
         aria-label="Project name"
         spellcheck="false"
         value={studio.project.name}
@@ -249,60 +249,37 @@
       />
     </div>
 
-    <!-- Middle: Edit buttons -->
-    <div class="mx-4"><EditButtons {studio} /></div>
+    <EditButtons {studio} />
 
-    <!-- Right cluster: zoom + + Track + Import audio -->
-    <div class="ml-auto flex items-center gap-2">
-      <!-- Zoom controls: segmented control group -->
-      <div class="flex items-center rounded-md border border-[var(--color-border)] bg-[var(--color-surface-2)] shadow-[inset_0_1px_0_rgba(255,255,255,0.04)]">
-        <button
-          class="flex h-7 w-7 items-center justify-center rounded-l-md text-[var(--color-muted)] transition-all duration-150 hover:border-[var(--color-border-bright)] hover:bg-[var(--color-surface-3)] hover:text-[var(--color-text)] active:translate-y-px"
-          title="Zoom out"
-          aria-label="Zoom out"
-          onclick={() => zoomBy(0.8)}
-        >
-          <Icon name="zoom-out" size={14} />
+    <!-- Right cluster: zoom + add track + import -->
+    <div class="ml-auto flex flex-wrap items-center gap-2">
+      <div class="tools">
+        <button class="tool" title="Zoom out" aria-label="Zoom out" onclick={() => zoomBy(0.8)}>
+          <Icon name="zoom-out" size={16} />
         </button>
-        <span
-          class="w-14 border-x border-[var(--color-border)] text-center font-mono text-[11px] tabular-nums text-[var(--color-muted)]"
-          title="Pixels per second"
-        >
+        <span class="w-16 text-center text-xs font-semibold tabular-nums text-paper-muted" title="Pixels per second">
           {Math.round(studio.pxPerSec)} px/s
         </span>
-        <button
-          class="flex h-7 w-7 items-center justify-center text-[var(--color-muted)] transition-all duration-150 hover:border-[var(--color-border-bright)] hover:bg-[var(--color-surface-3)] hover:text-[var(--color-text)] active:translate-y-px"
-          title="Zoom in"
-          aria-label="Zoom in"
-          onclick={() => zoomBy(1.25)}
-        >
-          <Icon name="zoom-in" size={14} />
+        <button class="tool" title="Zoom in" aria-label="Zoom in" onclick={() => zoomBy(1.25)}>
+          <Icon name="zoom-in" size={16} />
         </button>
         <button
-          class="flex h-7 items-center justify-center rounded-r-md border-l border-[var(--color-border)] px-2 text-[var(--color-muted)] transition-all duration-150 hover:bg-[var(--color-surface-3)] hover:text-[var(--color-text)] active:translate-y-px disabled:opacity-40"
+          class="tool"
           title="Fit project to window"
           aria-label="Fit project to window"
           disabled={duration === 0}
           onclick={fitToWindow}
         >
-          <Icon name="fit" size={14} />
+          <Icon name="fit" size={16} />
         </button>
       </div>
 
-      <!-- + Track button -->
-      <button
-        class="flex h-7 items-center gap-1.5 rounded-md border border-[var(--color-border)] bg-[var(--color-surface-2)] px-2.5 text-xs text-[var(--color-muted)] shadow-[inset_0_1px_0_rgba(255,255,255,0.04)] transition-all duration-150 hover:border-[var(--color-border-bright)] hover:bg-[var(--color-surface-3)] hover:text-[var(--color-text)] active:translate-y-px"
-        onclick={() => studio.addTrack()}
-      >
+      <button class="tool label border border-rule-ink px-3" onclick={() => studio.addTrack()}>
         + Track
       </button>
 
-      <!-- Import audio: primary accent button -->
-      <button
-        class="flex h-7 items-center gap-1.5 rounded-md border border-[var(--color-accent)]/40 bg-[var(--color-accent)]/15 px-2.5 text-xs text-[var(--color-accent)] shadow-[inset_0_1px_0_rgba(255,255,255,0.04)] transition-all duration-150 hover:border-[var(--color-accent)]/70 hover:bg-[var(--color-accent)]/25 hover:text-[var(--color-accent-2)] active:translate-y-px"
-        onclick={() => fileInput.click()}
-      >
-        <Icon name="upload" size={13} />
+      <button class="tool label bg-red-deep px-3" onclick={() => fileInput.click()}>
+        <Icon name="upload" size={14} />
         Import audio
       </button>
       <input
@@ -319,78 +296,78 @@
     </div>
   </header>
 
-  <!-- Tracks area -->
-  <main
-    bind:this={scroller}
-    bind:clientWidth={scrollerWidth}
-    class="relative flex-1 overflow-auto {dragging ? 'ring-2 ring-inset ring-[var(--color-accent)]' : ''}"
-    role="region"
-    aria-label="Timeline"
-    ondragover={() => (dragging = true)}
-    ondragleave={() => (dragging = false)}
-    ondrop={onDrop}
-    onwheel={onWheel}
-    onscroll={() => { scrollerLeft = scroller?.scrollLeft ?? 0; }}
-  >
-    {#if studio.project.tracks.length === 0}
-      <!-- Empty state: hero drop zone -->
-      <div class="grid h-full place-items-center p-8 text-center">
-        <div class="flex flex-col items-center gap-4 rounded-xl border-2 border-dashed border-[var(--color-border-bright)] px-16 py-12">
-          <Icon name="waveform" size={40} class="text-[var(--color-accent)]/50" />
-          <p class="text-base font-medium text-[var(--color-text)]">Drop an audio file here</p>
-          <p class="text-xs text-[var(--color-muted)]">WAV · MP3 · AAC</p>
+  <!-- The screen. The wrapper pins the minimap to the timeline, clear of the panels below;
+       the floor keeps a track visible when a short window opens the pedalboard. -->
+  <div class="relative min-h-40 flex-1 basis-0">
+    <main
+      bind:this={scroller}
+      bind:clientWidth={scrollerWidth}
+      class="relative h-full overflow-auto {dragging ? 'outline-4 -outline-offset-4 outline-red' : ''}"
+      role="region"
+      aria-label="Timeline"
+      ondragover={() => (dragging = true)}
+      ondragleave={() => (dragging = false)}
+      ondrop={onDrop}
+      onwheel={onWheel}
+      onscroll={() => { scrollerLeft = scroller?.scrollLeft ?? 0; }}
+    >
+      {#if studio.project.tracks.length === 0}
+        <!-- Empty state: an idle waveform, so the screen shows what it is for. -->
+        <div class="flex h-full flex-col items-center justify-center gap-6 px-4 text-center">
+          <div class="flex h-40 w-full max-w-3xl items-center gap-0.5 sm:gap-1" aria-hidden="true">
+            {#each IDLE_BARS as h}
+              <span class="flex-1 bg-paper" style="height: {h}%"></span>
+            {/each}
+          </div>
+          <p class="head text-3xl sm:text-5xl sm:[text-shadow:var(--offset-1)_var(--color-red)]">Drop an audio file here</p>
+          <p class="label text-paper-muted">WAV · MP3 · AAC</p>
         </div>
-      </div>
-    {:else}
-      <!-- Timeline ruler row: pinned label + scrolling tick ruler. -->
-      <div class="flex border-b border-[var(--color-border)] bg-[var(--color-surface)]">
-        <div
-          class="sticky left-0 z-20 flex w-52 shrink-0 items-center border-r border-[var(--color-border)] bg-[var(--color-surface)] px-3 text-[10px] uppercase tracking-wider text-[var(--color-muted)]"
-        >
-          Timeline
+      {:else}
+        <!-- Timeline ruler row: pinned label + scrolling tick ruler. -->
+        <div class="flex min-w-fit border-b border-rule-ink">
+          <div class="label sticky left-0 z-20 flex w-52 shrink-0 items-center border-r border-rule-ink bg-ink px-3 text-paper-muted">
+            Timeline
+          </div>
+          <TimelineRuler pxPerSec={studio.pxPerSec} width={contentWidth} onseek={onRulerSeek} />
         </div>
-        <TimelineRuler pxPerSec={studio.pxPerSec} width={contentWidth} onseek={onRulerSeek} />
-      </div>
 
-      {#each studio.project.tracks as track, i (track.id)}
-        <div transition:fly={{ y: 8, duration: 150 }}>
-          <TrackRow {studio} {track} color={colorFor(i)} onheightchange={onTrackHeightChange} />
-        </div>
-      {/each}
+        {#each studio.project.tracks as track, i (track.id)}
+          <div transition:fly={{ y: 8, duration: 150 }}>
+            <TrackRow {studio} {track} color={colorFor(i)} onheightchange={onTrackHeightChange} />
+          </div>
+        {/each}
 
-      <!-- Playhead overlay: 1px accent line with glow + triangle cap -->
-      {#if duration > 0}
-        <div
-          class="pointer-events-none absolute top-0 bottom-0 z-10"
-          style="left: {HEADER_W + studio.timeToPx(studio.playhead)}px; width: 1px; background: var(--color-accent); box-shadow: 0 0 8px rgba(224,36,42,0.8);"
-        >
-          <!-- Downward-pointing triangle cap at the top -->
+        <!-- Playhead: the one amber thing on screen, because it is the live edge. -->
+        {#if duration > 0}
           <div
-            style="position: absolute; top: 0; left: 50%; transform: translateX(-50%); width: 0; height: 0; border-left: 5px solid transparent; border-right: 5px solid transparent; border-top: 7px solid var(--color-accent);"
-          ></div>
-        </div>
+            class="pointer-events-none absolute inset-y-0 z-10 w-0.5 -translate-x-1/2 bg-amber"
+            style="left: {HEADER_W + studio.timeToPx(studio.playhead)}px"
+          >
+            <div class="absolute top-0 left-1/2 h-2.5 w-3 -translate-x-1/2 bg-amber [clip-path:polygon(0_0,100%_0,50%_100%)]"></div>
+          </div>
+        {/if}
       {/if}
+    </main>
 
-      <Minimap
-        project={studio.project}
-        pxPerSec={studio.pxPerSec}
-        totalDuration={duration}
-        scrollLeft={scrollerLeft}
-        viewportWidth={laneViewportWidth}
-        {trackHeights}
-        trackColors={studio.project.tracks.map((_, i) => colorFor(i))}
-        onscroll={(sl) => { if (scroller) scroller.scrollLeft = Math.max(0, sl); }}
-      />
-    {/if}
-  </main>
+    <Minimap
+      project={studio.project}
+      pxPerSec={studio.pxPerSec}
+      totalDuration={duration}
+      scrollLeft={scrollerLeft}
+      viewportWidth={laneViewportWidth}
+      {trackHeights}
+      trackColors={studio.project.tracks.map((_, i) => colorFor(i))}
+      onscroll={(sl) => { if (scroller) scroller.scrollLeft = Math.max(0, sl); }}
+    />
+  </div>
 
   {#if loadError}
     <div
-      class="flex items-center gap-2 border-t border-red-500/40 bg-red-500/12 px-5 py-2 text-sm text-red-200"
+      class="mb-3 flex shrink-0 items-center gap-2 bg-red-deep px-4 py-2 text-sm font-semibold"
       role="alert"
       transition:fly={{ y: 8, duration: 150 }}
     >
-      <Icon name="x" size={14} class="shrink-0 text-red-400" />
+      <Icon name="x" size={16} class="shrink-0" />
       {loadError}
     </div>
   {/if}
@@ -401,7 +378,5 @@
 
   <TransportBar {studio} {fxOpen} onToggleFx={() => (fxOpen = !fxOpen)} />
 
-  <div class="px-5 pb-1 text-right font-mono text-[10px] text-[var(--color-muted)]">
-    engine v{VERSION}
-  </div>
+  <div class="px-4 py-1 text-right text-[11px] text-paper-muted">engine v{VERSION}</div>
 </div>

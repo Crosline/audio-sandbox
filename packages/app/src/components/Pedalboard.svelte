@@ -30,23 +30,20 @@
 </script>
 
 <section
-  class="flex max-h-80 shrink-0 flex-col border-t border-[var(--color-border)] bg-[var(--color-surface)] shadow-[inset_0_1px_0_rgba(255,255,255,0.04)]"
+  class="flex max-h-88 shrink-0 flex-col border-t border-rule-ink"
   aria-label="Pedalboard"
   data-pedalboard
 >
   <!-- Panel header: title + which track + add menu -->
-  <div class="flex items-center gap-3 px-5 py-2.5">
-    <Icon name="sparkles" size={13} class="text-[var(--color-accent)] shrink-0" />
-    <span class="text-[11px] font-semibold uppercase tracking-[0.18em] text-[var(--color-muted)]">
-      Pedalboard
-    </span>
+  <div class="flex items-center gap-4 px-4 py-3">
+    <h2 class="head text-xl">Pedalboard</h2>
     {#if track}
-      <span class="text-xs text-[var(--color-text)]" data-pedalboard-track>{track.name}</span>
+      <span class="truncate text-sm text-paper-muted" data-pedalboard-track>{track.name}</span>
     {/if}
 
     <div class="relative ml-auto">
       <button
-        class="flex items-center gap-1.5 rounded-lg bg-[var(--color-accent)]/20 px-3 py-1 text-xs text-[var(--color-accent)] transition hover:brightness-125 disabled:opacity-40"
+        class="tool label border border-rule-ink px-3"
         title="Add an effect to this track"
         aria-label="Add effect"
         aria-haspopup="menu"
@@ -54,7 +51,7 @@
         disabled={!track}
         onclick={() => (addMenuOpen = !addMenuOpen)}
       >
-        <Icon name="plus" size={12} />
+        <Icon name="plus" size={14} />
         FX
       </button>
       {#if addMenuOpen}
@@ -66,13 +63,13 @@
           onclick={() => (addMenuOpen = false)}
         ></button>
         <div
-          class="absolute right-0 z-40 mt-1 flex w-36 flex-col rounded-lg border border-[var(--color-border-bright)] bg-[var(--color-surface-3)] p-1 shadow-[0_8px_24px_rgba(0,0,0,0.45)]"
+          class="ground-paper absolute right-0 z-40 mt-1 flex w-40 flex-col rounded-control border border-ink p-1"
           role="menu"
           transition:fly={{ y: -4, duration: 120 }}
         >
           {#each KINDS as { kind, label } (kind)}
             <button
-              class="rounded px-2 py-1.5 text-left text-xs transition hover:bg-[var(--color-surface-2)] hover:text-[var(--color-text)]"
+              class="rounded-[3px] px-3 py-2 text-left text-sm font-semibold hover:bg-ink hover:text-paper"
               role="menuitem"
               onclick={() => add(kind)}
             >
@@ -85,14 +82,11 @@
   </div>
 
   <!-- Chain row -->
-  <div class="flex flex-1 items-start gap-2 overflow-x-auto px-5 pb-3">
+  <div class="flex min-h-0 flex-1 gap-3 overflow-auto px-4 pb-4">
     {#if !track}
-      <p class="py-4 text-xs text-[var(--color-muted)]">Add a track to start building a chain.</p>
+      <p class="py-4 text-sm text-paper-muted">Add a track to start building a chain.</p>
     {:else if effects.length === 0}
-      <p class="flex items-center gap-1.5 py-4 text-xs text-[var(--color-muted)]">
-        <Icon name="sparkles" size={12} />
-        No effects yet.
-      </p>
+      <p class="py-4 text-sm text-paper-muted">No effects yet.</p>
     {:else}
       {#each effects as effect, i (effect.id)}
         <EffectCard {studio} trackId={track.id} {effect} index={i} count={effects.length} />

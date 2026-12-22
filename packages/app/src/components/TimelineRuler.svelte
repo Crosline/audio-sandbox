@@ -18,7 +18,7 @@
     onseek: (seconds: number) => void;
   }
 
-  let { pxPerSec, width, height = 24, onseek }: Props = $props();
+  let { pxPerSec, width, height = 28, onseek }: Props = $props();
 
   let canvas: HTMLCanvasElement;
 
@@ -56,11 +56,11 @@
     const interval = chooseInterval(pps);
     // Minor ticks at half the major interval for a finer grid.
     const minor = interval / 2;
-    const majorColor = 'rgba(139,145,163,0.65)';
-    const minorColor = 'rgba(139,145,163,0.22)';
-    const labelColor = 'rgba(139,145,163,0.85)';
+    const css = getComputedStyle(cv);
+    const minorColor = css.getPropertyValue('--color-rule-ink');
+    const majorColor = css.getPropertyValue('--color-paper-muted');
 
-    ctx.font = '9px "JetBrains Mono Variable", ui-monospace, monospace';
+    ctx.font = `600 11px ${css.fontFamily}`;
     ctx.textBaseline = 'top';
 
     // Minor ticks.
@@ -76,19 +76,15 @@
 
     // Major ticks + labels.
     ctx.strokeStyle = majorColor;
-    ctx.fillStyle = labelColor;
+    ctx.fillStyle = majorColor;
     ctx.beginPath();
     for (let t = 0, x = 0; x <= w; t += interval, x = t * pps) {
       const px = Math.round(x) + 0.5;
       ctx.moveTo(px, h - 9);
       ctx.lineTo(px, h);
-      ctx.fillText(tickLabel(t, interval), Math.round(x) + 3, 2);
+      ctx.fillText(tickLabel(t, interval), Math.round(x) + 4, 4);
     }
     ctx.stroke();
-
-    // 1px bottom hairline.
-    ctx.fillStyle = 'rgba(45,51,68,1)';
-    ctx.fillRect(0, h - 1, w, 1);
   }
 
   function onClick(e: MouseEvent): void {
@@ -101,7 +97,7 @@
 <!-- The button spans the full content width; offsetX maps directly to time (x=0 → t=0). -->
 <button
   type="button"
-  class="block shrink-0 cursor-text border-b border-[var(--color-border)] bg-[var(--color-bg)] p-0"
+  class="block shrink-0 cursor-text p-0 -outline-offset-2"
   style="width: {width}px; height: {height}px"
   aria-label="Seek"
   title="Click to seek"

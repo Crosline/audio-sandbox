@@ -8,7 +8,10 @@ Full design: [docs/superpowers/specs/2026-06-04-audio-sandbox-design.md](docs/su
 
 ## Stack
 
-- **App:** Svelte 5 (runes) + TypeScript + Vite + Tailwind. Dark-mode-first.
+- **App:** Svelte 5 (runes) + TypeScript + Vite + Tailwind.
+- **Look:** shared with the hub and `algorithm-visualizer`. The timeline is the screen (ink), the
+  controls are the panel beneath it (paper). Flat fills and hairlines only; amber is the playhead and
+  the focus ring. Tokens and shared classes: `packages/app/src/app.css`.
 - **Engine:** `@audiosandbox/engine` — raw Web Audio API (no Tone.js). Built with `tsup`.
 - **Monorepo:** pnpm workspaces — `packages/engine`, `packages/app`.
 - **Tests:** Vitest (in the engine).

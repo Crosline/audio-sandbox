@@ -1,174 +1,233 @@
 @import 'tailwindcss';
-@import '@fontsource-variable/space-grotesk';
-@import '@fontsource-variable/jetbrains-mono';
+@import '@fontsource/anton';
+@import '@fontsource-variable/schibsted-grotesk';
 
-/* Dark-mode-first. The `dark` class on <html> is the default; this enables
-   `dark:` variants to be driven by that class rather than the OS setting. */
-@custom-variant dark (&:where(.dark, .dark *));
+/* ATTRACT MODE, operate variant: the look shared with the hub and algorithm-visualizer.
+   The timeline is the screen (ink); the controls are the panel bolted beneath it (paper).
+   Flat fills and hairlines only: no gradient, glow, blur or soft shadow.
+   `static` because the canvases read these back with getComputedStyle, which Tailwind
+   cannot see, so it would drop them from the build. */
+@theme static {
+  --color-ink: #0b0b0d; /* cabinet black */
+  --color-paper: #f2efe6; /* marquee off-white */
+  --color-ink-muted: #5f5b52; /* secondary text on paper */
+  --color-paper-muted: #948e83; /* secondary text on ink */
+  --color-red: #e0242a; /* silkscreen red: display scale and shapes, never small text */
+  --color-red-deep: #b5161f; /* red behind or as small text */
+  --color-amber: #ffb200; /* on ink only: the playhead and the focus ring */
+  --color-rule-ink: #2f2f36; /* hairline on ink */
+  --color-rule-paper: #d8d3c6; /* hairline on paper */
 
-/* ============================================================
-   SIGNAL — the Audio Sandbox design language.
-   Deep blue-black chassis, hairline borders, one hot accent
-   (silkscreen red), spectrum track colors, mono numerals.
-   Token NAMES are stable API for components; values theme here.
-   ============================================================ */
-@theme {
-  --color-bg: #0b0b0d;
-  --color-surface: #14141a;
-  --color-surface-2: #1b1b22;
-  --color-surface-3: #23232c;
-  --color-border: #2f2f36;
-  --color-border-bright: #43434d;
-  --color-text: #f2efe6;
-  --color-muted: #948e83;
+  --font-sans: 'Schibsted Grotesk Variable', system-ui, sans-serif;
+  --font-display: 'Anton', 'Arial Narrow', sans-serif;
 
-  --color-accent: #e0242a; /* silkscreen red — primary */
-  --color-accent-2: #ffb200; /* coin amber — gradients, hover heat */
-  --color-accent-3: #38bdf8; /* sky — informational/secondary */
-
-  /* Spectrum — per-track hues, warm → cool cycle */
-  --color-track-1: #ff6b3d;
-  --color-track-2: #ffc145;
-  --color-track-3: #3ddc97;
-  --color-track-4: #38bdf8;
-  --color-track-5: #a78bfa;
-  --color-track-6: #f472b6;
-
-  --font-sans: 'Space Grotesk Variable', ui-sans-serif, system-ui, sans-serif;
-  --font-mono: 'JetBrains Mono Variable', ui-monospace, 'SF Mono', monospace;
-
-  --shadow-glow-accent: 0 0 12px rgba(224, 36, 42, 0.45);
-  --shadow-raised: 0 1px 0 rgba(255, 255, 255, 0.04) inset, 0 8px 24px rgba(0, 0, 0, 0.45);
+  --radius-control: 4px;
 }
 
-html,
-body {
-  height: 100%;
-}
-
-body {
-  margin: 0;
-  color: var(--color-text);
-  font-family: var(--font-sans);
-  -webkit-font-smoothing: antialiased;
-  /* Chassis: ink base with a faint warm glow rising from the transport. */
-  background:
-    radial-gradient(120% 70% at 50% 115%, rgba(224, 36, 42, 0.07), transparent 60%),
-    radial-gradient(100% 60% at 50% -10%, rgba(56, 189, 248, 0.05), transparent 55%),
-    var(--color-bg);
-  background-attachment: fixed;
-}
-
-/* Film grain — keeps large dark fields from banding, adds material feel. */
-body::after {
-  content: '';
-  position: fixed;
-  inset: 0;
-  z-index: 50;
-  pointer-events: none;
-  opacity: 0.03;
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='2'/%3E%3C/filter%3E%3Crect width='160' height='160' filter='url(%23n)'/%3E%3C/svg%3E");
-}
-
-#app {
-  height: 100%;
-}
-
-::selection {
-  background: rgba(224, 36, 42, 0.35);
-}
-
-:focus-visible {
-  outline: 2px solid var(--color-accent);
-  outline-offset: 1px;
-}
-
-/* --- Scrollbars: thin, chassis-toned --- */
-* {
-  scrollbar-width: thin;
-  scrollbar-color: var(--color-border-bright) transparent;
-}
-*::-webkit-scrollbar {
-  width: 10px;
-  height: 10px;
-}
-*::-webkit-scrollbar-track {
-  background: transparent;
-}
-*::-webkit-scrollbar-thumb {
-  background: var(--color-border-bright);
-  border-radius: 6px;
-  border: 3px solid var(--color-bg);
-}
-*::-webkit-scrollbar-thumb:hover {
-  background: var(--color-muted);
-}
-*::-webkit-scrollbar-corner {
-  background: transparent;
-}
-
-/* --- Range inputs: hardware-fader styling, app-wide --- */
-input[type='range'] {
-  -webkit-appearance: none;
-  appearance: none;
-  height: 14px;
-  background: transparent;
-  cursor: pointer;
-}
-input[type='range']::-webkit-slider-runnable-track {
-  height: 3px;
-  border-radius: 2px;
-  background: linear-gradient(to right, var(--color-border-bright), var(--color-border));
-}
-input[type='range']::-webkit-slider-thumb {
-  -webkit-appearance: none;
-  appearance: none;
-  width: 12px;
-  height: 12px;
-  margin-top: -4.5px;
-  border-radius: 9999px;
-  background: var(--color-text);
-  border: 2px solid var(--color-surface-3);
-  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.6);
-  transition:
-    background 120ms ease,
-    box-shadow 120ms ease,
-    transform 120ms ease;
-}
-input[type='range']:hover::-webkit-slider-thumb,
-input[type='range']:focus-visible::-webkit-slider-thumb {
-  background: var(--color-accent);
-  box-shadow: var(--shadow-glow-accent);
-  transform: scale(1.15);
-}
-input[type='range']::-moz-range-track {
-  height: 3px;
-  border-radius: 2px;
-  background: var(--color-border-bright);
-}
-input[type='range']::-moz-range-thumb {
-  width: 12px;
-  height: 12px;
-  border-radius: 9999px;
-  background: var(--color-text);
-  border: 2px solid var(--color-surface-3);
-}
-input[type='range']:hover::-moz-range-thumb {
-  background: var(--color-accent);
-}
-
-/* --- Motion vocabulary --- */
-@keyframes signal-pulse {
-  0% {
-    box-shadow: 0 0 0 0 rgba(224, 36, 42, 0.5);
+@layer base {
+  :root {
+    --offset-1: 3px 3px 0; /* silkscreen: second ink layer at rest */
+    --offset-2: 6px 6px 0; /* hover: the layer separates */
   }
-  70% {
-    box-shadow: 0 0 0 10px rgba(224, 36, 42, 0);
+
+  html,
+  body,
+  #app {
+    height: 100%;
   }
-  100% {
-    box-shadow: 0 0 0 0 rgba(224, 36, 42, 0);
+
+  html {
+    color-scheme: dark;
+    scrollbar-color: var(--color-rule-ink) var(--color-ink);
+  }
+
+  body {
+    margin: 0;
+    background: var(--color-ink);
+    color: var(--color-paper);
+    font-family: var(--font-sans);
+    -webkit-font-smoothing: antialiased;
+  }
+
+  ::selection {
+    background: var(--color-amber);
+    color: var(--color-ink);
+  }
+
+  button:not(:disabled),
+  select {
+    cursor: pointer;
+  }
+
+  /* The ring follows the ground the control sits on. */
+  :focus-visible {
+    outline: 2px solid var(--color-amber);
+    outline-offset: 2px;
+  }
+  .ground-paper :focus-visible {
+    outline-color: var(--color-red-deep);
+  }
+
+  /* Faders: a flat slot and a rectangular cap, coloured by the ground. */
+  input[type='range'] {
+    --slot: var(--color-rule-ink);
+    --cap: var(--color-paper);
+    --cap-hot: var(--color-red);
+    appearance: none;
+    min-width: 0;
+    height: 20px;
+    background: transparent;
+    cursor: pointer;
+  }
+  .ground-paper input[type='range'] {
+    --slot: var(--color-ink-muted);
+    --cap: var(--color-ink);
+    --cap-hot: var(--color-red-deep);
+  }
+  input[type='range']::-webkit-slider-runnable-track {
+    height: 2px;
+    background: var(--slot);
+  }
+  input[type='range']::-moz-range-track {
+    height: 2px;
+    background: var(--slot);
+  }
+  input[type='range']::-webkit-slider-thumb {
+    appearance: none;
+    width: 8px;
+    height: 16px;
+    margin-top: -7px;
+    border-radius: 2px;
+    background: var(--cap);
+    transition: background-color 150ms ease-out;
+  }
+  input[type='range']::-moz-range-thumb {
+    width: 8px;
+    height: 16px;
+    border: 0;
+    border-radius: 2px;
+    background: var(--cap);
+  }
+  input[type='range']:hover::-webkit-slider-thumb {
+    background: var(--cap-hot);
+  }
+  input[type='range']:hover::-moz-range-thumb {
+    background: var(--cap-hot);
   }
 }
+
+@layer components {
+  .ground-ink {
+    color-scheme: dark;
+    background: var(--color-ink);
+    color: var(--color-paper);
+  }
+  .ground-paper {
+    color-scheme: light;
+    background: var(--color-paper);
+    color: var(--color-ink);
+  }
+
+  .label {
+    font-size: 0.75rem;
+    line-height: 1.2;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    font-weight: 600;
+  }
+
+  /* Display voice, with the second ink layer printed off-register. 2px, because at this
+     size the full offset closes up the letters. */
+  .head {
+    font-family: var(--font-display);
+    line-height: 1.1;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    text-shadow: 2px 2px 0 var(--color-red);
+  }
+
+  /* Quiet controls on the ink bar. Segments share one hairline frame via .tools. */
+  .tool {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.5rem;
+    min-width: 2.25rem;
+    height: 2.25rem;
+    border-radius: var(--radius-control);
+    color: var(--color-paper);
+    transition:
+      color 150ms ease-out,
+      background-color 150ms ease-out;
+  }
+  .tool:hover:not(:disabled) {
+    background: var(--color-paper);
+    color: var(--color-ink);
+  }
+  .tool:disabled {
+    color: var(--color-ink-muted);
+  }
+  .tools {
+    display: flex;
+    align-items: center;
+    border: 1px solid var(--color-rule-ink);
+    border-radius: var(--radius-control);
+  }
+  .tools > .tool {
+    border-radius: 0;
+    outline-offset: -2px; /* the neighbour would cover an outer ring */
+  }
+
+  /* Pressable keys on the control panel: the offset collapses when they go down. */
+  .key {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.5rem;
+    height: 2.5rem;
+    padding-inline: 1rem;
+    border-radius: var(--radius-control);
+    background: var(--color-ink);
+    color: var(--color-paper);
+    box-shadow: var(--offset-1) var(--color-red);
+    transition:
+      transform 150ms ease-out,
+      box-shadow 150ms ease-out,
+      background-color 150ms ease-out;
+  }
+  .key:hover {
+    transform: translate(-3px, -3px);
+    box-shadow: var(--offset-2) var(--color-red);
+  }
+  .key:active {
+    transform: scale(0.96);
+    box-shadow: 0 0 0 var(--color-red);
+  }
+  .key.lit {
+    background: var(--color-red-deep);
+    box-shadow: var(--offset-1) var(--color-ink);
+  }
+  .key.lit:hover {
+    box-shadow: var(--offset-2) var(--color-ink);
+  }
+  .key.lit:active {
+    box-shadow: 0 0 0 var(--color-ink);
+  }
+
+  /* One effect parameter: name and value on a line, fader beneath. */
+  .param {
+    display: grid;
+    grid-template-columns: 1fr auto;
+    align-items: baseline;
+    font-size: 0.75rem;
+    font-weight: 600;
+  }
+  .param > input {
+    grid-column: 1 / -1;
+    width: 100%;
+  }
+}
+
 @keyframes eq-bar {
   0%,
   100% {
@@ -177,19 +236,6 @@ input[type='range']:hover::-moz-range-thumb {
   50% {
     transform: scaleY(1);
   }
-}
-@keyframes marquee-glow {
-  0%,
-  100% {
-    opacity: 0.7;
-  }
-  50% {
-    opacity: 1;
-  }
-}
-
-.animate-signal-pulse {
-  animation: signal-pulse 1.6s ease-out infinite;
 }
 
 @media (prefers-reduced-motion: reduce) {

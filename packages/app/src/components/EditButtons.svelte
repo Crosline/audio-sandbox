@@ -13,63 +13,63 @@
 </script>
 
 <!-- Segmented icon-only button group -->
-<div class="flex items-center rounded-lg border border-[var(--color-border)] bg-[var(--color-surface-2)] shadow-[inset_0_1px_0_rgba(255,255,255,0.04)]">
+<div class="tools">
   <button
-    class="flex h-7 w-7 items-center justify-center rounded-l-md text-[var(--color-muted)] transition-all duration-150 hover:border-[var(--color-border-bright)] hover:bg-[var(--color-surface-3)] hover:text-[var(--color-text)] active:translate-y-px disabled:opacity-40"
+    class="tool"
     title="Copy selection (Ctrl/Cmd+C)"
     aria-label="Copy"
     disabled={!hasRange}
     onclick={() => studio.copy()}
   >
-    <Icon name="copy" size={14} />
+    <Icon name="copy" size={16} />
   </button>
   <button
-    class="flex h-7 w-7 items-center justify-center border-l border-[var(--color-border)] text-[var(--color-muted)] transition-all duration-150 hover:border-[var(--color-border-bright)] hover:bg-[var(--color-surface-3)] hover:text-[var(--color-text)] active:translate-y-px disabled:opacity-40"
+    class="tool"
     title="Paste at playhead (Ctrl/Cmd+V)"
     aria-label="Paste"
     disabled={!studio.canPaste}
     onclick={() => studio.paste()}
   >
-    <Icon name="paste" size={14} />
+    <Icon name="paste" size={16} />
   </button>
   <button
-    class="flex h-7 w-7 items-center justify-center border-l border-[var(--color-border)] text-[var(--color-muted)] transition-all duration-150 hover:border-[var(--color-border-bright)] hover:bg-[var(--color-surface-3)] hover:text-[var(--color-text)] active:translate-y-px disabled:opacity-40"
+    class="tool"
     title="Split clip at playhead (Ctrl/Cmd+I) — coming soon"
     aria-label="Split"
     disabled={!hasObjectClip}
     onclick={() => console.warn('Split: not yet implemented')}
   >
-    <Icon name="scissors" size={14} />
+    <Icon name="scissors" size={16} />
   </button>
   <button
-    class="flex h-7 w-7 items-center justify-center border-l border-[var(--color-border)] text-[var(--color-muted)] transition-all duration-150 hover:border-[var(--color-border-bright)] hover:bg-[var(--color-surface-3)] hover:text-[var(--color-text)] active:translate-y-px disabled:opacity-40"
+    class="tool"
     title="Insert silence over selection"
     aria-label="Insert Silence"
     disabled={!hasRange}
     onclick={() => studio.silence()}
   >
-    <Icon name="silence" size={14} />
+    <Icon name="silence" size={16} />
   </button>
 
   <!-- Hairline divider -->
-  <span class="mx-0.5 h-4 w-px bg-[var(--color-border)]"></span>
+  <span class="h-9 w-px bg-rule-ink"></span>
 
   <button
-    class="flex h-7 w-7 items-center justify-center border-l border-[var(--color-border)] text-[var(--color-muted)] transition-all duration-150 hover:border-[var(--color-border-bright)] hover:bg-[var(--color-surface-3)] hover:text-[var(--color-text)] active:translate-y-px disabled:opacity-40"
+    class="tool"
     title="Undo (Ctrl/Cmd+Z)"
     aria-label="Undo"
     disabled={!studio.canUndo}
     onclick={() => studio.undo()}
   >
-    <Icon name="undo" size={14} />
+    <Icon name="undo" size={16} />
   </button>
   <button
-    class="flex h-7 w-7 items-center justify-center rounded-r-md border-l border-[var(--color-border)] text-[var(--color-muted)] transition-all duration-150 hover:border-[var(--color-border-bright)] hover:bg-[var(--color-surface-3)] hover:text-[var(--color-text)] active:translate-y-px disabled:opacity-40"
+    class="tool"
     title="Redo (Ctrl/Cmd+Shift+Z)"
     aria-label="Redo"
     disabled={!studio.canRedo}
     onclick={() => studio.redo()}
   >
-    <Icon name="redo" size={14} />
+    <Icon name="redo" size={16} />
   </button>
 </div>

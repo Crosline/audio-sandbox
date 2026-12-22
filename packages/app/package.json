@@ -15,8 +15,8 @@
   },
   "dependencies": {
     "@audiosandbox/engine": "workspace:*",
-    "@fontsource-variable/jetbrains-mono": "^5.2.8",
-    "@fontsource-variable/space-grotesk": "^5.2.10"
+    "@fontsource-variable/schibsted-grotesk": "^5.3.1",
+    "@fontsource/anton": "^5.3.1"
   },
   "devDependencies": {
     "@playwright/test": "1.60.0",

@@ -1,6 +1,6 @@
 <script lang="ts">
-  // SIGNAL mark — four equalizer bars in a glowing badge. The bars animate
-  // while the transport is playing, so the brand itself is a level meter.
+  // Four equalizer bars on a silkscreen-red plate. The bars animate while the
+  // transport is playing, so the brand itself is a level meter.
   let { playing = false, size = 30 }: { playing?: boolean; size?: number } = $props();
 
   const BARS = [
@@ -23,20 +23,16 @@
 <style>
   .badge {
     display: flex;
+    flex-shrink: 0;
     align-items: center;
     justify-content: center;
     gap: 2px;
-    border-radius: 9px;
-    background: linear-gradient(145deg, #ff8a3d, #ff5c2e 55%, #e8431f);
-    box-shadow:
-      0 0 0 1px rgba(255, 138, 61, 0.35),
-      0 2px 10px rgba(255, 92, 46, 0.35),
-      inset 0 1px 0 rgba(255, 255, 255, 0.35);
+    border-radius: var(--radius-control);
+    background: var(--color-red);
   }
   .bar {
     width: 3px;
-    border-radius: 2px;
-    background: rgba(10, 8, 6, 0.85);
+    background: var(--color-paper);
     transform-origin: center;
   }
   .playing .bar {
