@@ -17,11 +17,8 @@
   // Track height: 110 (default) or 160 (expanded). Toggled by border-drag.
   let trackHeight = $state<110 | 160>(110);
 
-  // Local copy of the track name for the editable input.
-  let editName = $state(track.name);
-
-  // Keep editName in sync if the track is renamed externally (e.g. auto-rename on import).
-  $effect(() => { editName = track.name; });
+  // Editable copy of the track name; resets if the track is renamed elsewhere (auto-rename).
+  let editName = $derived(track.name);
 
   function commitName(): void {
     const trimmed = editName.trim() || 'Track';
@@ -43,18 +40,11 @@
       : Math.round(pan * 100) + 'R';
   }
 
-  // Local pan value for center-snap.
-  let panValue = $state(track.pan);
-  $effect(() => { panValue = track.pan; });
-
   function onPanInput(raw: number): void {
-    const snapped = Math.abs(raw) < 0.05 ? 0 : raw;
-    panValue = snapped;
-    studio.setPan(track.id, snapped);
+    studio.setPan(track.id, Math.abs(raw) < 0.05 ? 0 : raw); // snap to center
   }
 
   function resetPan(): void {
-    panValue = 0;
     studio.setPan(track.id, 0);
   }
 
@@ -88,10 +78,9 @@
     else if (dy < -32) trackHeight = 110;
   }
 
-  function onResizeHandlePointerUp(e: PointerEvent): void {
+  function onResizeHandlePointerUp(): void {
     if (!resizeHandleDown) return;
     resizeHandleDown = false;
-    (e.currentTarget as HTMLElement).releasePointerCapture(e.pointerId);
     if (trackHeight !== resizePressHeight) {
       onheightchange?.(track.id, trackHeight);
     }
@@ -196,6 +185,15 @@
     pressClipId = null;
   }
 
+  // The browser took the pointer (touch scroll, app switch): end the gesture, but don't treat
+  // it as a click. App's own listener closes a clip drag.
+  function onPointerCancel(e: PointerEvent): void {
+    onResizeUp(e);
+    pointerDown = false;
+    dragging = false;
+    pressClipId = null;
+  }
+
   function onResizeDown(
     e: PointerEvent,
     clip: { id: string; start: number; buffer: AudioBuffer; trimStart?: number; trimEnd?: number },
@@ -267,13 +265,14 @@
                  outline-none ring-0 hover:border hover:border-[var(--color-border-bright)]
                  focus:border focus:border-[var(--color-accent)] focus:ring-0
                  transition truncate text-[var(--color-text)]"
+          aria-label="Track name"
           bind:value={editName}
           onblur={commitName}
           onkeydown={(e) => { if (e.key === 'Enter') { e.preventDefault(); (e.currentTarget as HTMLInputElement).blur(); } }}
         />
         <button
           class="grid h-6 w-6 shrink-0 place-items-center rounded text-xs font-semibold
-                 opacity-0 transition group-hover:opacity-100
+                 opacity-0 transition group-hover:opacity-100 focus-visible:opacity-100
                  bg-[var(--color-surface-3)] text-[var(--color-muted)] hover:text-[var(--color-accent)]"
           title="Delete track"
           aria-label="Delete track"
@@ -291,6 +290,7 @@
           type="range"
           min="0"
           max="1.5"
+          aria-label="Volume"
           step="0.01"
           value={track.gain}
           class="flex-1"
@@ -308,15 +308,16 @@
         <input
           type="range"
           min="-1"
+          aria-label="Pan"
           max="1"
           step="0.01"
-          value={panValue}
+          value={track.pan}
           class="flex-1"
           oninput={(e) => onPanInput(Number(e.currentTarget.value))}
           ondblclick={resetPan}
         />
         <span class="w-10 shrink-0 text-left text-[10px] font-mono tabular-nums text-[var(--color-muted)]">
-          {panLabel(panValue)}
+          {panLabel(track.pan)}
         </span>
       </div>
 
@@ -328,6 +329,7 @@
               ? 'bg-[#ffc145] text-black'
               : 'border border-[var(--color-border-bright)] bg-transparent text-[var(--color-muted)] hover:text-[var(--color-text)]'}"
           title="Mute"
+          aria-pressed={track.muted}
           onclick={() => studio.toggleMute(track.id)}
         >M</button>
         <button
@@ -336,6 +338,7 @@
               ? 'bg-[#38bdf8] text-black'
               : 'border border-[var(--color-border-bright)] bg-transparent text-[var(--color-muted)] hover:text-[var(--color-text)]'}"
           title="Solo"
+          aria-pressed={track.soloed}
           onclick={() => studio.toggleSolo(track.id)}
         >S</button>
       </div>
@@ -351,6 +354,7 @@
       onpointerdown={onLaneBackgroundDown}
       onpointermove={onPointerMove}
       onpointerup={onPointerUp}
+      onpointercancel={onPointerCancel}
     >
       {#each track.clips as clip (clip.id)}
         {@const objSel = isObjectSelected(clip.id)}
@@ -368,7 +372,7 @@
           onmouseleave={(e) => { if (!objSel) (e.currentTarget as HTMLElement).style.borderColor = color + '59'; }}
         >
           <div class="absolute inset-y-0" style="left: {-studio.timeToPx(clip.trimStart ?? 0)}px">
-            <Waveform buffer={clip.buffer} width={studio.timeToPx(clip.buffer.duration)} {color} height={trackHeight} stereo={clip.buffer.numberOfChannels >= 2} />
+            <Waveform buffer={clip.buffer} width={studio.timeToPx(clip.buffer.duration)} {color} height={trackHeight} />
           </div>
           {#if selFor(clip.id)}
             {@const sel = selFor(clip.id)!}
@@ -409,7 +413,6 @@
     onpointerdown={onResizeHandlePointerDown}
     onpointermove={onResizeHandlePointerMove}
     onpointerup={onResizeHandlePointerUp}
-    onmouseenter={(e) => { (e.currentTarget as HTMLElement).style.backgroundColor = 'rgba(255,107,61,0.4)'; }}
-    onmouseleave={(e) => { (e.currentTarget as HTMLElement).style.backgroundColor = ''; }}
+    onpointercancel={onResizeHandlePointerUp}
   ></div>
 </div>

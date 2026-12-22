@@ -219,9 +219,8 @@ describe('resolveRenderPlan — mixer resolution', () => {
   });
 
   it('defaults pan to 0 when the track has no pan field', () => {
-    const t = trackWith('A') as Track & { pan?: number };
-    delete t.pan;
-    const plan = resolveRenderPlan(createProject('p', [t]));
+    const { pan: _pan, ...t } = trackWith('A');
+    const plan = resolveRenderPlan(createProject('p', [t as Track]));
     expect(plan.tracks[0]!.pan).toBe(0);
   });
 });

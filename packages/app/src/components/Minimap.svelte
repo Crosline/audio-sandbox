@@ -9,7 +9,7 @@
     scrollLeft: number;
     /** Lane viewport width in CSS px (scroller width minus header column). */
     viewportWidth: number;
-    /** Height per track in px, keyed by track id. Missing entries default to 96. */
+    /** Height per track in px, keyed by track id. Missing entries are at TrackRow's default, 110. */
     trackHeights: Map<string, number>;
     /** Accent color per track (parallel to project.tracks). */
     trackColors: string[];
@@ -37,7 +37,7 @@
   const totalPx = $derived(Math.max(1, totalDuration * pxPerSec));
   // Total stacked height of all tracks in px.
   const totalTrackH = $derived(
-    project.tracks.reduce((sum, t) => sum + (trackHeights.get(t.id) ?? 96), 0) || 1,
+    project.tracks.reduce((sum, t) => sum + (trackHeights.get(t.id) ?? 110), 0) || 1,
   );
   // Scale factors: map project-space px → minimap px.
   const scaleX = $derived(W / totalPx);
@@ -56,7 +56,7 @@
     let yOffset = 0;
     for (let i = 0; i < project.tracks.length; i++) {
       const track = project.tracks[i]!;
-      const th = trackHeights.get(track.id) ?? 96;
+      const th = trackHeights.get(track.id) ?? 110;
       const color = trackColors[i] ?? '#7c5cff';
       const ty = yOffset * scaleY;
       const th2 = th * scaleY;
@@ -126,6 +126,7 @@
       onpointerdown={onPointerDown}
       onpointermove={onPointerMove}
       onpointerup={onPointerUp}
+      onpointercancel={onPointerUp}
       onpointerleave={onPointerUp}
     ></canvas>
   </div>

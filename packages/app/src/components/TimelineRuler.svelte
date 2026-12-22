@@ -5,6 +5,7 @@
    * in the app (it's a view concern); it only takes pixels-per-second and a width in.
    */
   import { canvasSizing } from '../lib/canvas.js';
+  import { tickLabel } from '../lib/time.js';
 
   interface Props {
     /** CSS pixels per second — the timeline scale. Drives tick spacing. */
@@ -32,14 +33,6 @@
       if (step * pps >= MIN_LABEL_PX) return step;
     }
     return TICK_STEPS[TICK_STEPS.length - 1]!;
-  }
-
-  /** Format a tick label: whole seconds as m:ss, sub-second as a decimal seconds value. */
-  function labelFor(seconds: number, interval: number): string {
-    if (interval < 1) return `${seconds.toFixed(1)}s`;
-    const m = Math.floor(seconds / 60);
-    const s = Math.floor(seconds % 60);
-    return m > 0 ? `${m}:${String(s).padStart(2, '0')}` : `${s}s`;
   }
 
   $effect(() => {
@@ -89,7 +82,7 @@
       const px = Math.round(x) + 0.5;
       ctx.moveTo(px, h - 9);
       ctx.lineTo(px, h);
-      ctx.fillText(labelFor(t, interval), Math.round(x) + 3, 2);
+      ctx.fillText(tickLabel(t, interval), Math.round(x) + 3, 2);
     }
     ctx.stroke();
 

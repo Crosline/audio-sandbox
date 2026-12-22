@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { extractPeaks } from '@audiosandbox/engine';
+  import { extractChannelPeaks } from '@audiosandbox/engine';
   import { canvasSizing } from '../lib/canvas.js';
 
   interface Props {
@@ -10,30 +10,24 @@
     color?: string;
     /** Height in CSS pixels. */
     height?: number;
-    /**
-     * When true and buffer has ≥2 channels, renders L and R as two stacked half-height
-     * canvases separated by a 1px divider. Mono buffers always use the single-canvas path.
-     */
-    stereo?: boolean;
   }
 
-  let { buffer, width, color = '#7c5cff', height = 96, stereo = false }: Props = $props();
+  let { buffer, width, color = '#7c5cff', height = 96 }: Props = $props();
 
-  let canvasMono: HTMLCanvasElement;
-  let canvasL: HTMLCanvasElement;
-  let canvasR: HTMLCanvasElement;
+  // A drag replaces the clip object many times a second but keeps its buffer. The $derived
+  // stops that churn here, so a waveform only redraws when its audio really changed.
+  const audio = $derived(buffer);
+  // Stereo stacks L over R with a 1px divider; anything else draws channel 0 full height.
+  const lanes = $derived(audio.numberOfChannels >= 2 ? 2 : 1);
+  const laneHeight = $derived(lanes === 2 ? Math.floor((height - 1) / 2) : height);
 
-  const isStereo = $derived(stereo && buffer.numberOfChannels >= 2);
-  const halfH = $derived(Math.floor((height - 1) / 2)); // each channel canvas height
-
-  $effect(() => {
-    if (!isStereo && canvasMono && width > 0) drawMono(canvasMono, buffer, width, height, color);
-  });
+  let canvases = $state<(HTMLCanvasElement | undefined)[]>([]);
 
   $effect(() => {
-    if (isStereo && canvasL && canvasR && width > 0) {
-      drawChannel(canvasL, buffer, 0, width, halfH, color);
-      drawChannel(canvasR, buffer, 1, width, halfH, color);
+    if (width <= 0) return;
+    for (let c = 0; c < lanes; c++) {
+      const cv = canvases[c];
+      if (cv) draw(cv, audio.getChannelData(c), width, laneHeight, color);
     }
   });
 
@@ -62,65 +56,19 @@
     return grad;
   }
 
-  function drawMono(
-    cv: HTMLCanvasElement,
-    buf: AudioBuffer,
-    w: number,
-    h: number,
-    fill: string,
-  ): void {
-    const dpr = window.devicePixelRatio || 1;
-    const { pixelWidth, pixelHeight } = canvasSizing(w, h, dpr);
-    cv.width = pixelWidth;
+  function draw(cv: HTMLCanvasElement, samples: Float32Array, w: number, h: number, fill: string): void {
+    const { pixelWidth, pixelHeight } = canvasSizing(w, h, window.devicePixelRatio || 1);
+    cv.width = pixelWidth; // also clears the canvas
     cv.height = pixelHeight;
     const ctx = cv.getContext('2d');
     if (!ctx) return;
-    ctx.clearRect(0, 0, pixelWidth, pixelHeight);
-    const peaks = extractPeaks(buf, pixelWidth);
+    const { min, max } = extractChannelPeaks(samples, pixelWidth);
     const mid = pixelHeight / 2;
-    const amp = pixelHeight / 2;
     ctx.fillStyle = makeGradient(ctx, fill, pixelHeight);
     for (let x = 0; x < pixelWidth; x++) {
-      let lo = 0, hi = 0;
-      for (const ch of peaks.channels) {
-        if ((ch.min[x] ?? 0) < lo) lo = ch.min[x] ?? 0;
-        if ((ch.max[x] ?? 0) > hi) hi = ch.max[x] ?? 0;
-      }
-      const yTop = mid - hi * amp;
-      const yBottom = mid - lo * amp;
-      ctx.fillRect(x, yTop, 1, Math.max(1, yBottom - yTop));
-    }
-    // 1px horizontal midline across the full width.
-    ctx.fillStyle = 'rgba(255,255,255,0.22)';
-    ctx.fillRect(0, Math.round(mid), pixelWidth, 1);
-  }
-
-  function drawChannel(
-    cv: HTMLCanvasElement,
-    buf: AudioBuffer,
-    channelIndex: number,
-    w: number,
-    h: number,
-    fill: string,
-  ): void {
-    const dpr = window.devicePixelRatio || 1;
-    const { pixelWidth, pixelHeight } = canvasSizing(w, h, dpr);
-    cv.width = pixelWidth;
-    cv.height = pixelHeight;
-    const ctx = cv.getContext('2d');
-    if (!ctx) return;
-    ctx.clearRect(0, 0, pixelWidth, pixelHeight);
-    const peaks = extractPeaks(buf, pixelWidth);
-    const ch = peaks.channels[channelIndex];
-    if (!ch) return;
-    const mid = pixelHeight / 2;
-    const amp = pixelHeight / 2;
-    ctx.fillStyle = makeGradient(ctx, fill, pixelHeight);
-    for (let x = 0; x < pixelWidth; x++) {
-      const lo = ch.min[x] ?? 0;
-      const hi = ch.max[x] ?? 0;
-      const yTop = mid - hi * amp;
-      const yBottom = mid - lo * amp;
+      // Fill out to the midline, so deep zoom shows a solid shape rather than loose dots.
+      const yTop = mid - Math.max(0, max[x]!) * mid;
+      const yBottom = mid - Math.min(0, min[x]!) * mid;
       ctx.fillRect(x, yTop, 1, Math.max(1, yBottom - yTop));
     }
     // 1px horizontal midline across the full width.
@@ -130,22 +78,10 @@
 </script>
 
 <div class="relative" style="width: {width}px; height: {height}px">
-  {#if isStereo}
-    <!-- L channel -->
-    <canvas
-      bind:this={canvasL}
-      class="block w-full"
-      style="height: {halfH}px"
-    ></canvas>
-    <!-- 1px separator -->
-    <div class="w-full bg-[var(--color-border)]" style="height: 1px"></div>
-    <!-- R channel -->
-    <canvas
-      bind:this={canvasR}
-      class="block w-full"
-      style="height: {halfH}px"
-    ></canvas>
-  {:else}
-    <canvas bind:this={canvasMono} class="block h-full w-full"></canvas>
-  {/if}
+  {#each { length: lanes } as _, c}
+    {#if c > 0}
+      <div class="w-full bg-[var(--color-border)]" style="height: 1px"></div>
+    {/if}
+    <canvas bind:this={canvases[c]} class="block w-full" style="height: {laneHeight}px"></canvas>
+  {/each}
 </div>
