@@ -36,9 +36,11 @@ export class Renderer {
   async renderStems(): Promise<Map<string, AudioBuffer>> {
     // Resolve the mix plan to learn which tracks are included, then render each alone.
     const mixPlan = resolveRenderPlan(this.#project, this.#options);
+    // Every stem gets the mix's end, so a delay tail on one doesn't leave them different lengths.
+    const options = { ...this.#options, end: mixPlan.end };
     const entries = await Promise.all(
       mixPlan.tracks.map(async (t): Promise<[string, AudioBuffer]> => {
-        const plan = resolveRenderPlan(this.#project, this.#options, t.trackId);
+        const plan = resolveRenderPlan(this.#project, options, t.trackId);
         return [t.trackId, await this.#renderPlan(plan)];
       }),
     );

@@ -1,14 +1,16 @@
 import { describe, expect, it } from 'vitest';
 import {
   addEffect,
+  chainTail,
   defaultEffect,
   distortionCurve,
+  MAX_TAIL,
   moveEffect,
   removeEffect,
   updateEffect,
   wetDryGains,
 } from './chain.js';
-import type { EffectState } from './types.js';
+import type { EffectPatch, EffectState } from './types.js';
 
 describe('defaultEffect', () => {
   it('builds a sane, audibly-on effect per kind with a unique id', () => {
@@ -94,5 +96,39 @@ describe('distortionCurve', () => {
     const mid = Math.floor(2048 / 2);
     const x = (mid / (2048 - 1)) * 2 - 1;
     expect(c[mid]!).toBeGreaterThan(x);
+  });
+});
+
+describe('chainTail', () => {
+  const delay = (patch: EffectPatch = {}): EffectState =>
+    ({ ...defaultEffect('delay'), time: 0.5, feedback: 0, ...patch }) as EffectState;
+
+  it('is zero without an audible delay', () => {
+    expect(chainTail([])).toBe(0);
+    expect(chainTail([defaultEffect('filter'), defaultEffect('distortion'), defaultEffect('eq')])).toBe(0);
+    expect(chainTail([delay({ bypass: true })])).toBe(0);
+    expect(chainTail([delay({ wet: 0 })])).toBe(0);
+  });
+
+  it('is one delay time without feedback', () => {
+    expect(chainTail([delay()])).toBe(0.5);
+  });
+
+  it('lasts until feedback has faded the echo below one 16-bit step', () => {
+    // Halving each repeat: 0.5^15 = 1/32768, so 15 repeats after the first echo.
+    expect(chainTail([delay({ feedback: 0.5 })])).toBeCloseTo(16 * 0.5);
+  });
+
+  it('adds up delays in series', () => {
+    expect(chainTail([delay(), delay({ time: 0.25 })])).toBe(0.75);
+  });
+
+  it('is capped, even for feedback that would never fade', () => {
+    expect(chainTail([delay({ time: 2, feedback: 0.95 })])).toBe(MAX_TAIL);
+    expect(chainTail([delay({ time: 2, feedback: 5 })])).toBe(MAX_TAIL);
+  });
+
+  it('still rings at zero delay time, where a feedback loop takes one audio block', () => {
+    expect(chainTail([delay({ time: 0, feedback: 0.95 })])).toBeGreaterThan(0.5);
   });
 });

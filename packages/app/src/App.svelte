@@ -29,9 +29,10 @@
   let duration = $derived(projectDuration(studio.project));
   let dragging = $state(false);
   let fxOpen = $state(false);
-  let loadError = $state<string | null>(null);
+  let alertText = $state<string | null>(null);
   /** Files still being read and decoded; a long one takes seconds. */
   let importing = $state(0);
+  let exporting = $state(false);
   /** The track a dragged clip or file would land on, for the drop highlight. */
   let dropTrackId = $state<string | null>(null);
   let fileInput: HTMLInputElement;
@@ -122,7 +123,7 @@
    * track from that time (each clamped so nothing overlaps).
    */
   async function importFiles(files: FileList, at?: { trackId: string; start: number }): Promise<void> {
-    loadError = null;
+    alertText = null;
     const failures: string[] = [];
     const list = Array.from(files);
     importing += list.length;
@@ -132,9 +133,32 @@
         if (at) at = { ...at, start: clipEnd(clip) };
       } catch (err) {
         failures.push(`${file.name}: ${err instanceof Error ? err.message : String(err)}`);
-        loadError = failures.join(' · ');
+        alertText = failures.join(' · ');
       }
       importing--;
+    }
+  }
+
+  /** Render the mix and hand it to the browser as a download. */
+  async function exportWav(): Promise<void> {
+    alertText = null;
+    exporting = true;
+    try {
+      const { file, overDb } = await studio.exportWav();
+      const url = URL.createObjectURL(file);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = file.name;
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(url), 60_000); // the browser may still be reading it
+      if (overDb > 0) {
+        const db = (Math.ceil(overDb * 10) / 10).toFixed(1); // round up: this much is enough
+        alertText = `Exported, but the mix is ${db} dB too loud and its peaks are clipped. Turn the tracks down and export again.`;
+      }
+    } catch (err) {
+      alertText = `Export failed: ${err instanceof Error ? err.message : String(err)}`;
+    } finally {
+      exporting = false;
     }
   }
 
@@ -298,7 +322,7 @@
 
     <EditButtons {studio} />
 
-    <!-- Right cluster: zoom + add track + import -->
+    <!-- Right cluster: zoom + add track + export + import -->
     <div class="ml-auto flex flex-wrap items-center gap-2">
       <div class="tools">
         <button class="tool" title="Zoom out" aria-label="Zoom out" onclick={() => zoomBy(0.8)}>
@@ -323,6 +347,15 @@
 
       <button class="tool label border border-rule-ink px-3" onclick={() => (studio.lastTrackId = studio.addTrack().id)}>
         + Track
+      </button>
+
+      <button
+        class="tool label border border-rule-ink px-3"
+        disabled={duration === 0 || exporting}
+        onclick={() => void exportWav()}
+      >
+        <Icon name="download" size={14} />
+        {exporting ? 'Exporting…' : 'Export WAV'}
       </button>
 
       <button class="tool label bg-red-deep px-3" onclick={() => fileInput.click()}>
@@ -424,15 +457,15 @@
     />
   </div>
 
-  {#if loadError}
+  {#if alertText}
     <div
       class="mb-3 flex shrink-0 items-center gap-2 bg-red-deep px-4 py-2 text-sm font-semibold"
       role="alert"
       transition:fly={{ y: 8, duration: 150 }}
     >
       <Icon name="x" size={16} class="shrink-0" />
-      {loadError}
-      <button class="ml-auto shrink-0 underline" onclick={() => (loadError = null)}>Dismiss</button>
+      {alertText}
+      <button class="ml-auto shrink-0 underline" onclick={() => (alertText = null)}>Dismiss</button>
     </div>
   {/if}
 

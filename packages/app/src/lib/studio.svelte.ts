@@ -8,6 +8,7 @@
  */
 import {
   addEffect,
+  amplitudeToDb,
   clampClipStart,
   clipBounds,
   clipDuration,
@@ -17,13 +18,16 @@ import {
   createProject,
   createTrack,
   cutSeconds,
+  encodeWav,
   EngineContext,
   fadeInSeconds,
   fadeOutSeconds,
   History,
   moveEffect,
+  peakAmplitude,
   projectDuration,
   removeEffect,
+  Renderer,
   resizeClip,
   silenceRegionSeconds,
   splitClip,
@@ -841,6 +845,19 @@ export class Studio {
     this.lastTrackId = trackId;
     this.#transport.refresh();
     return clip;
+  }
+
+  /**
+   * Mix the project down to a 16-bit WAV, with the mixer as it stands. Master volume is left
+   * out: it is the listening level. `overDb` is how far the mix peaks above full scale, where
+   * 16-bit clips; 0 or less is clean.
+   */
+  async exportWav(): Promise<{ file: File; overDb: number }> {
+    const { project } = this;
+    const mix = await new Renderer(project).renderMix();
+    const channels = Array.from({ length: mix.numberOfChannels }, (_, c) => mix.getChannelData(c));
+    const overDb = amplitudeToDb(Math.max(...channels.map(peakAmplitude)));
+    return { file: new File([encodeWav(mix)], `${project.name}.wav`, { type: 'audio/wav' }), overDb };
   }
 
   // ---- transport ----

@@ -7,6 +7,7 @@
     | 'stop'
     | 'plus'
     | 'upload'
+    | 'download'
     | 'undo'
     | 'redo'
     | 'copy'
@@ -36,6 +37,7 @@
     stop: [{ d: 'M7 6h10a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H7a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1z', fill: true }],
     plus: [{ d: 'M12 5v14M5 12h14' }],
     upload: [{ d: 'M12 16V4m-5 5 5-5 5 5M4 20h16' }],
+    download: [{ d: 'M12 4v12m-5-5 5 5 5-5M4 20h16' }],
     undo: [{ d: 'M9 14 4 9l5-5' }, { d: 'M4 9h10.5a5.5 5.5 0 0 1 0 11H11' }],
     redo: [{ d: 'm15 14 5-5-5-5' }, { d: 'M20 9H9.5a5.5 5.5 0 0 0 0 11H13' }],
     copy: [

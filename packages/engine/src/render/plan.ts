@@ -3,6 +3,7 @@
  * set, each track's effective gain, and each clip's scheduling (when/offset/duration) within
  * the window. No AudioContext — so all the logic the Renderer relies on is unit-testable.
  */
+import { chainTail } from '../effects/chain.js';
 import type { EffectState } from '../effects/types.js';
 import { anyTrackSoloed, isTrackAudible, projectDuration } from '../model/project.js';
 import type { Project, Track } from '../model/types.js';
@@ -16,7 +17,7 @@ export interface TrackOverride {
 export interface RenderOptions {
   /** Export window start (seconds). Default 0. */
   start?: number;
-  /** Export window end (seconds). Default = projectDuration(project). */
+  /** Export window end (seconds). Default = projectDuration(project), plus any delay tail past it. */
   end?: number;
   /** Force all audible tracks to unity gain (1.0), ignoring per-track gain. Default false. */
   unityGain?: boolean;
@@ -95,27 +96,41 @@ function scheduleClip(
   };
 }
 
+/** The project's end, or later if an included track's delays are still echoing by then. */
+function defaultEnd(project: Project, included: Track[]): number {
+  let end = projectDuration(project);
+  for (const track of included) {
+    if (track.clips.length === 0) continue; // nothing to echo
+    end = Math.max(end, projectDuration({ tracks: [track] }) + chainTail(track.effects ?? []));
+  }
+  return end;
+}
+
 export function resolveRenderPlan(
   project: Project,
   options: RenderOptions = {},
   onlyTrackId?: string,
 ): RenderPlan {
-  const start = options.start ?? 0;
-  const end = options.end ?? projectDuration(project);
-  const sampleRate = options.sampleRate ?? inferSampleRate(project);
-  const channels = options.channels ?? 2;
-  const windowLength = Math.max(0, end - start);
-  const lengthSamples = Math.round(windowLength * sampleRate);
-
   const sourceTracks = onlyTrackId
     ? project.tracks.filter((t) => t.id === onlyTrackId)
     : project.tracks;
   const anySoloed = anyTrackSoloed(project.tracks);
 
-  const tracks: TrackPlan[] = [];
+  const included: { track: Track; gain: number }[] = [];
   for (const track of sourceTracks) {
     const gain = effectiveGain(track, anySoloed, options, onlyTrackId === track.id);
-    if (gain === null) continue; // not included in this render
+    if (gain !== null) included.push({ track, gain });
+  }
+
+  const start = options.start ?? 0;
+  const end = options.end ?? defaultEnd(project, included.map((i) => i.track));
+  const sampleRate = options.sampleRate ?? inferSampleRate(project);
+  const channels = options.channels ?? 2;
+  const windowLength = Math.max(0, end - start);
+  const lengthSamples = Math.round(windowLength * sampleRate);
+
+  const tracks: TrackPlan[] = [];
+  for (const { track, gain } of included) {
     const clips: ScheduledClip[] = [];
     for (const clip of track.clips) {
       const sched = scheduleClip(clip, start, end);

@@ -75,6 +75,28 @@ export function wetDryGains(wet: number, bypass: boolean): { dry: number; wet: n
   return { dry: 1 - w, wet: w };
 }
 
+/** Highest feedback the delay's loop runs at; 1 would never decay. */
+export const MAX_FEEDBACK = 0.95;
+
+/** Longest tail (seconds) {@link chainTail} reports: long, high-feedback echoes ring for minutes. */
+export const MAX_TAIL = 30;
+
+/**
+ * Seconds a chain keeps sounding after its input stops: the time its delays take to fade below
+ * one 16-bit step, capped at {@link MAX_TAIL}. Delays in series add up.
+ */
+export function chainTail(chain: readonly EffectState[]): number {
+  let tail = 0;
+  for (const e of chain) {
+    if (e.kind !== 'delay' || wetDryGains(e.wet, e.bypass).wet === 0) continue;
+    const feedback = clamp(e.feedback, 0, MAX_FEEDBACK);
+    const repeats = Math.ceil(Math.log(1 / 32768) / Math.log(feedback)); // 0 without feedback
+    // A feedback loop can't be shorter than one 128-frame audio block, about 3 ms.
+    tail += (1 + repeats) * Math.max(e.time, 0.003);
+  }
+  return Math.min(tail, MAX_TAIL);
+}
+
 /**
  * Build a WaveShaper transfer curve for the given `drive` (0..1). `drive` 0 yields an identity
  * curve (clean passthrough); higher drive bends the curve toward a soft-clip `tanh`-like shape.

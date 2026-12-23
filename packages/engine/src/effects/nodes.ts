@@ -17,7 +17,8 @@
  * A chain strings these wrappers input→output in order. The whole chain exposes one `input`
  * and one `output` node for the caller to splice between a track's gain and panner.
  */
-import { distortionCurve, wetDryGains } from './chain.js';
+import { clamp } from '../utils.js';
+import { distortionCurve, MAX_FEEDBACK, wetDryGains } from './chain.js';
 import type { EffectState } from './types.js';
 
 /** Declick ramp time constant (seconds) for live param/mix changes — matches the transport. */
@@ -92,7 +93,7 @@ function buildCore(ctx: BaseAudioContext, state: EffectState): EffectCore {
       const apply = (s: EffectState, im: boolean): void => {
         if (s.kind !== 'delay') return;
         setParam(delay.delayTime, s.time, ctx, im);
-        setParam(feedback.gain, Math.min(0.95, Math.max(0, s.feedback)), ctx, im);
+        setParam(feedback.gain, clamp(s.feedback, 0, MAX_FEEDBACK), ctx, im);
       };
       apply(state, true);
       return { input: delay, output: delay, update: apply, nodes: [delay, feedback] };

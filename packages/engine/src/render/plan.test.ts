@@ -3,6 +3,7 @@ import { defaultEffect } from '../effects/chain.js';
 import { createClip, createProject, createTrack } from '../model/project.js';
 import { makeMono } from '../test-helpers.js';
 import { resolveRenderPlan } from './plan.js';
+import type { DelayEffect } from '../effects/types.js';
 import type { Track } from '../model/types.js';
 
 /** A 1-second mono buffer (8000 frames @ 8000 Hz) of constant value. */
@@ -222,5 +223,33 @@ describe('resolveRenderPlan — mixer resolution', () => {
     const { pan: _pan, ...t } = trackWith('A');
     const plan = resolveRenderPlan(createProject('p', [t as Track]));
     expect(plan.tracks[0]!.pan).toBe(0);
+  });
+});
+
+describe('resolveRenderPlan — delay tail', () => {
+  /** A track with one 1s clip and a single-echo delay (0.5s, no feedback) unless overridden. */
+  function delayed(patch: Partial<DelayEffect> = {}, state: Partial<Track> = {}): Track {
+    const fx = { ...defaultEffect('delay'), time: 0.5, feedback: 0, ...patch } as DelayEffect;
+    return { ...trackWith('D'), effects: [fx], ...state };
+  }
+
+  it('extends the default end so the echo after the last clip is rendered', () => {
+    const plan = resolveRenderPlan(createProject('p', [delayed()]));
+    expect(plan.end).toBe(1.5);
+    expect(plan.lengthSamples).toBe(1.5 * 8000);
+  });
+
+  it('leaves an explicit end alone', () => {
+    expect(resolveRenderPlan(createProject('p', [delayed()]), { end: 1 }).end).toBe(1);
+  });
+
+  it('measures the tail from the delayed track, not from the end of the project', () => {
+    const long = createTrack('L', [createClip(oneSec(), 'l', 4)]); // ends at 5s
+    expect(resolveRenderPlan(createProject('p', [delayed(), long])).end).toBe(5);
+  });
+
+  it('ignores delays on muted and clip-less tracks', () => {
+    const project = createProject('p', [trackWith('A'), delayed({}, { muted: true }), delayed({}, { clips: [] })]);
+    expect(resolveRenderPlan(project).end).toBe(1);
   });
 });
