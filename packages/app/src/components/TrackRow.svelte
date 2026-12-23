@@ -9,10 +9,15 @@
     track: Track;
     /** Accent color for this track's waveform. */
     color: string;
+    /** The timeline viewport: scroll offset and lane width, in CSS px. */
+    viewLeft: number;
+    viewWidth: number;
+    /** Whether the thing being dragged (a clip or a file) would land on this track. */
+    dropTarget?: boolean;
     onheightchange?: (trackId: string, height: number) => void;
   }
 
-  let { studio, track, color, onheightchange }: Props = $props();
+  let { studio, track, color, viewLeft, viewWidth, dropTarget = false, onheightchange }: Props = $props();
 
   // Track height: 110 (default) or 160 (expanded). Toggled by border-drag.
   let trackHeight = $state<110 | 160>(110);
@@ -245,11 +250,15 @@
 
 <div class="flex flex-col" data-track-id={track.id} style="--track: {color}">
   <!-- main track row: header + lane side by side -->
-  <div class="flex">
+  <div class="relative flex">
     <!-- Track header — pinned to the left while the lane scrolls horizontally. -->
     <div
       class="group sticky left-0 z-20 flex w-52 shrink-0 flex-col justify-center gap-1 border-r border-rule-ink bg-ink px-3"
       style="height: {trackHeight}px"
+      role="group"
+      aria-label={track.name}
+      onpointerdown={() => (studio.lastTrackId = track.id)}
+      onfocusin={() => (studio.lastTrackId = track.id)}
     >
       <!-- Row 1: color swatch + editable name + delete -->
       <div class="flex items-center gap-1">
@@ -260,10 +269,13 @@
           aria-label="Track name"
           bind:value={editName}
           onblur={commitName}
-          onkeydown={(e) => { if (e.key === 'Enter') { e.preventDefault(); (e.currentTarget as HTMLInputElement).blur(); } }}
+          onkeydown={(e) => {
+            if (e.key === 'Escape') editName = track.name;
+            if (e.key === 'Enter' || e.key === 'Escape') { e.preventDefault(); e.currentTarget.blur(); }
+          }}
         />
         <button
-          class="grid h-6 w-6 shrink-0 place-items-center rounded-control text-paper-muted opacity-0 group-hover:opacity-100 hover:bg-red-deep hover:text-paper focus-visible:opacity-100"
+          class="grid h-6 w-6 shrink-0 place-items-center rounded-control text-paper-muted opacity-0 group-hover:opacity-100 [@media(hover:none)]:opacity-100 hover:bg-red-deep hover:text-paper focus-visible:opacity-100"
           title="Delete track"
           aria-label="Delete track"
           data-testid="delete-track"
@@ -348,6 +360,7 @@
     >
       {#each track.clips as clip (clip.id)}
         {@const objSel = isObjectSelected(clip.id)}
+        {@const waveLeft = studio.timeToPx(clip.start - (clip.trimStart ?? 0))}
         <div
           class="absolute inset-y-0 overflow-hidden rounded-control border bg-[color-mix(in_srgb,var(--track)_10%,var(--color-ink))]
             {objSel
@@ -372,7 +385,7 @@
             ></div>
           {/if}
           <div class="absolute inset-y-0" style="left: {-studio.timeToPx(clip.trimStart ?? 0)}px">
-            <Waveform buffer={clip.buffer} width={studio.timeToPx(clip.buffer.duration)} {color} height={trackHeight} />
+            <Waveform buffer={clip.buffer} width={studio.timeToPx(clip.buffer.duration)} viewLeft={viewLeft - waveLeft} {viewWidth} {color} height={trackHeight} />
           </div>
           <!-- edge resize handles -->
           <div
@@ -390,6 +403,12 @@
         </div>
       {/each}
     </div>
+    <!-- The rest of the row, past the last clip, behaves like the lane's background. -->
+    <div class="flex-1 cursor-text" role="presentation" data-lane-rest onpointerdown={onLaneBackgroundDown}></div>
+    {#if dropTarget}
+      <!-- On top of the header and the clips, so a full track still shows it. -->
+      <div class="pointer-events-none absolute inset-0 z-20 border-2 border-paper"></div>
+    {/if}
   </div>
   <!-- Resize handle: drag down >32px → 160px, drag up >32px → 110px -->
   <div

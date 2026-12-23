@@ -49,7 +49,7 @@ async function writeTempFile(name: string, data: Uint8Array): Promise<string> {
   const { tmpdir } = await import('node:os');
   const { join } = await import('node:path');
   const { writeFile } = await import('node:fs/promises');
-  const path = join(tmpdir(), `audiosandbox-e2e-${Date.now()}-${name}`);
+  const path = join(tmpdir(), `audiosandbox-e2e-${crypto.randomUUID()}-${name}`);
   await writeFile(path, data);
   return path;
 }

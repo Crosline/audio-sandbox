@@ -26,6 +26,7 @@ import {
   removeEffect,
   resizeClip,
   silenceRegionSeconds,
+  splitClip,
   Transport,
   trimSeconds,
   updateEffect,
@@ -54,12 +55,18 @@ interface ClipEdit {
   trackId: string;
   clip: Clip;
 }
-/** A clip was added (e.g. paste): undo removes it, redo re-adds it. */
+/** One clip became two (split): undo/redo swap the track's whole clip list back. */
+interface ClipsEdit {
+  kind: 'clips';
+  trackId: string;
+  before: Clip[];
+}
+/** A clip was added (paste, import): undo removes it, redo re-adds it. */
 interface AddClipEdit {
   kind: 'add-clip';
   trackId: string;
   clip: Clip;
-  /** The (empty) track paste() created for this clip. Undo also removes that track. */
+  /** The (empty) track created for this clip. Undo also removes that track. */
   createdTrack?: Track;
 }
 /** A clip was deleted whole: undo re-adds it, redo removes it again. */
@@ -92,7 +99,7 @@ interface EffectsEdit {
   before: EffectState[];
 }
 type StructuralEdit = AddClipEdit | RemoveClipEdit | RemoveTrackEdit | MoveAcrossEdit;
-type Edit = ClipEdit | EffectsEdit | StructuralEdit;
+type Edit = ClipEdit | ClipsEdit | EffectsEdit | StructuralEdit;
 
 /** Rough byte size of an AudioBuffer (Float32 samples), for the history budget. */
 function bufferBytes(buffer: AudioBuffer): number {
@@ -101,8 +108,9 @@ function bufferBytes(buffer: AudioBuffer): number {
 
 /** Default horizontal scale: 100 CSS px per second of audio (before zoom). */
 const BASE_PX_PER_SEC = 100;
-/** Zoom is a multiplier on the base scale; clamp to a navigable range (~5–5000 px/s). */
-const MIN_ZOOM = 0.05;
+/** Zoom is a multiplier on the base scale; clamp to a navigable range (0.5–5000 px/s),
+ * which lets Fit show about 40 minutes across a laptop screen. */
+const MIN_ZOOM = 0.005;
 const MAX_ZOOM = 50;
 /** Undo/redo budget: up to 50 edits or ~256 MB of snapshots, whichever binds first. */
 const HISTORY_LIMITS = { maxEntries: 50, maxBytes: 256 * 1024 * 1024 };
@@ -378,6 +386,17 @@ export class Studio {
     return { clip, sel, start: head + sel.start, end: head + end };
   }
 
+  /** What an edit acts on: the selected range, or the whole of an object-selected clip. */
+  #editTarget(): { clip: Clip; trackId: string; start: number; end: number } | undefined {
+    const range = this.#selectedRange();
+    if (range) return { ...range, trackId: range.sel.trackId };
+    const picked = this.selectedClip;
+    const clip = picked && this.#findClip(picked.trackId, picked.clipId)?.clip;
+    if (!clip) return undefined;
+    const start = clip.trimStart ?? 0;
+    return { clip, trackId: picked.trackId, start, end: start + clipDuration(clip) };
+  }
+
   /** Replace a clip (matched by id) on a track. */
   #replaceClip(trackId: string, clip: Clip): void {
     const track = this.project.tracks.find((t) => t.id === trackId);
@@ -543,6 +562,8 @@ export class Studio {
       this.#gesture = gesture;
     }
     this.#replaceClip(trackId, { ...clip, ...next });
+    // A range is measured from the clip's left edge, so it would now cover different audio.
+    if (this.selection?.clipId === clipId) this.clearSelection();
   }
 
   /** End a drag-resize gesture so the next {@link resizeClip} opens a fresh undo entry. */
@@ -551,7 +572,7 @@ export class Studio {
   }
 
   /**
-   * Run a destructive buffer-op against the selected clip: snapshot the old clip for undo,
+   * Run a destructive buffer-op against the {@link #editTarget}: snapshot the old clip for undo,
    * transform it, swap in the result. `start`/`end` are buffer seconds. Length-changing edits
    * collapse the selection to its start (the old [start,end) no longer maps onto the new
    * buffer). The shared path for cut/delete/silence/trim/fades, so undo is uniform.
@@ -561,34 +582,35 @@ export class Studio {
     transform: (buffer: AudioBuffer, start: number, end: number, factory: BufferFactory) => Partial<Clip>,
     collapseSelection = true,
   ): void {
-    const target = this.#selectedRange();
+    const target = this.#editTarget();
     if (!target) return;
-    const { clip, sel, start, end } = target;
+    const { clip, trackId, start, end } = target;
     const after = transform(clip.buffer, start, end, this.bufferFactory);
-    this.#record(label, { kind: 'clip', trackId: sel.trackId, clip }, bufferBytes(clip.buffer));
-    this.#replaceClip(sel.trackId, { ...clip, ...after });
-    if (collapseSelection) this.selection = { ...sel, end: sel.start };
+    this.#record(label, { kind: 'clip', trackId, clip }, bufferBytes(clip.buffer));
+    this.#replaceClip(trackId, { ...clip, ...after });
+    if (collapseSelection && this.selection) this.selection = { ...this.selection, end: this.selection.start };
     this.#transport.refresh();
   }
 
   /** Remove the selected range from its clip, or the whole clip if nothing would be left. */
   #removeSelection(label: string): void {
-    const target = this.#selectedRange();
+    const target = this.#editTarget();
     if (!target) return;
-    const { clip, sel, start, end } = target;
+    const { clip, trackId, start, end } = target;
     const left = clipDuration(clip) - (end - start);
     if (left * clip.buffer.sampleRate >= 1) {
       this.#editSelectedClip(label, (buf, s, e, f) => ({ buffer: cutSeconds(buf, s, e, f).remaining }));
       return;
     }
-    this.#record(label, { kind: 'remove-clip', trackId: sel.trackId, clip }, bufferBytes(clip.buffer));
-    this.#removeClipFrom(sel.trackId, clip.id);
+    this.#record(label, { kind: 'remove-clip', trackId, clip }, bufferBytes(clip.buffer));
+    this.#removeClipFrom(trackId, clip.id);
     this.clearSelection();
+    this.selectedClip = null;
     this.#transport.refresh();
   }
 
   copy(): void {
-    const target = this.#selectedRange();
+    const target = this.#editTarget();
     if (!target) return;
     this.#clipboard = copySeconds(target.clip.buffer, target.start, target.end, this.bufferFactory);
     this.canPaste = true;
@@ -626,6 +648,32 @@ export class Studio {
 
   fadeOut(): void {
     this.#editSelectedClip('Fade out', (buf, s, e, f) => ({ buffer: fadeOutSeconds(buf, s, e, f) }), false);
+  }
+
+  /** The object-selected clip cut in two at the playhead, or null if the playhead isn't inside it. */
+  #splitSelected(): { track: Track; halves: [Clip, Clip] } | null {
+    const picked = this.selectedClip;
+    const found = picked && this.#findClip(picked.trackId, picked.clipId);
+    const halves = found && splitClip(found.clip, this.playhead);
+    return halves ? { track: found.track, halves } : null;
+  }
+
+  get canSplit(): boolean {
+    return this.#splitSelected() !== null;
+  }
+
+  /** Split the object-selected clip at the playhead. Non-destructive; the right half stays selected. */
+  split(): void {
+    const target = this.#splitSelected();
+    if (!target) return;
+    const { track, halves } = target;
+    this.#record('Split clip', { kind: 'clips', trackId: track.id, before: track.clips });
+    this.updateTrack({
+      ...track,
+      clips: track.clips.flatMap((c) => (c.id === halves[0].id ? halves : [c])),
+    });
+    this.selectedClip = { trackId: track.id, clipId: halves[1].id };
+    this.#transport.refresh();
   }
 
   /**
@@ -675,6 +723,13 @@ export class Studio {
         this.#replaceClip(edit.trackId, edit.clip);
         break;
       }
+      case 'clips': {
+        const track = this.project.tracks.find((t) => t.id === edit.trackId);
+        if (!track) break;
+        stash = { ...edit, before: track.clips };
+        this.updateTrack({ ...track, clips: edit.before });
+        break;
+      }
       case 'effects':
         stash = { ...edit, before: this.#liveEffects(edit.trackId) };
         this.#setTrackEffects(edit.trackId, edit.before, { record: false });
@@ -692,6 +747,10 @@ export class Studio {
     }
     this.#history[dir](stash, bytes);
     this.#refreshHistoryFlags();
+    // The step may have removed what was selected.
+    const { selection: sel, selectedClip: picked } = this;
+    if (sel && !this.#findClip(sel.trackId, sel.clipId)) this.clearSelection();
+    if (picked && !this.#findClip(picked.trackId, picked.clipId)) this.selectedClip = null;
     if (edit.kind !== 'effects') this.#transport.refresh();
   }
 
@@ -764,26 +823,22 @@ export class Studio {
 
   /**
    * Decode an audio file and append it as a new clip on a track (creating a track if none
-   * is given). Returns the new clip.
+   * is given). Undoable. Returns the new clip.
    */
   async addFile(file: File, opts?: { trackId?: string; start?: number }): Promise<Clip> {
-    const arrayBuffer = await file.arrayBuffer();
-    // decodeAudioData detaches the ArrayBuffer; slice() hands it a private copy.
-    const audio = await this.#engine.context.decodeAudioData(arrayBuffer.slice(0));
+    const audio = await this.#engine.context.decodeAudioData(await file.arrayBuffer());
     if (audio.length === 0) throw new Error('decoded to an empty buffer');
 
-    let target = opts?.trackId
-      ? this.project.tracks.find((t) => t.id === opts.trackId)
-      : undefined;
-    if (!target) target = this.addTrack();
+    const existing = this.project.tracks.find((t) => t.id === opts?.trackId);
+    // A track takes the name of the first file loaded onto it.
+    const baseName = file.name.replace(/\.[^.]+$/, '');
+    if (existing?.clips.length === 0) this.renameTrack(existing.id, baseName);
+    const createdTrack = existing ? undefined : this.addTrack(baseName);
+    const trackId = (existing ?? createdTrack!).id;
 
-    // Auto-rename an empty track to match the first file loaded onto it.
-    if (target.clips.length === 0) {
-      const baseName = file.name.replace(/\.[^.]+$/, '');
-      this.renameTrack(target.id, baseName);
-    }
-
-    const clip = this.#insertClip(target.id, createClip(audio, file.name, opts?.start ?? 0));
+    const clip = this.#insertClip(trackId, createClip(audio, file.name, opts?.start ?? 0));
+    this.#record('Import', { kind: 'add-clip', trackId, clip, createdTrack });
+    this.lastTrackId = trackId;
     this.#transport.refresh();
     return clip;
   }
@@ -791,16 +846,24 @@ export class Studio {
   // ---- transport ----
 
   async play(): Promise<void> {
+    const duration = projectDuration(this.project);
+    if (duration === 0) return; // nothing to play; the clock would run forever
     // Auditioning a selection: seek to its start and arrange to stop at its end. Times are
     // absolute on the timeline (clip origin + selection offset), matching the RAF position.
     const target = this.#selectedRange();
     if (target) {
       const { clip, start, end } = target;
       const origin = clip.start - (clip.trimStart ?? 0); // where buffer second 0 sits
-      this.#seekTransport(origin + start); // seek transport only, keep selection
+      // Paused partway through this same range: carry on from there instead of restarting it.
+      const resuming =
+        this.transportState === 'paused' &&
+        this.#playRangeEnd === origin + end &&
+        this.playhead >= origin + start;
+      if (!resuming) this.#seekTransport(origin + start); // seek transport only, keep selection
       this.#playRangeEnd = origin + end; // set after seek clears it
     } else {
       this.#playRangeEnd = null;
+      if (this.playhead >= duration) this.#seekTransport(0); // parked at the end: start over
     }
     await this.#transport.play();
   }
@@ -852,7 +915,7 @@ export class Studio {
       // a future engine-side scheduler; here we detect it from the derived position, which is
       // what the loop already reads.
       const end = this.#playRangeEnd ?? projectDuration(this.project);
-      if (end > 0 && pos >= end) {
+      if (pos >= end) {
         this.stop();
         return; // stop() leaves the `playing` state, so the loop ends here.
       }

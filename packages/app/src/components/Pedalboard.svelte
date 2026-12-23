@@ -29,6 +29,8 @@
   }
 </script>
 
+<svelte:window onkeydown={(e) => { if (e.key === 'Escape') addMenuOpen = false; }} />
+
 <section
   class="flex max-h-88 shrink-0 flex-col border-t border-rule-ink"
   aria-label="Pedalboard"

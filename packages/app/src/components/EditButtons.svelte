@@ -8,17 +8,19 @@
 
   let { studio }: Props = $props();
 
-  let hasRange = $derived(!!studio.selection && studio.selection.end > studio.selection.start);
-  let hasObjectClip = $derived(!!studio.selectedClip);
+  // Edits act on the selected range, or on the whole of a selected clip.
+  let hasTarget = $derived(
+    !!studio.selectedClip || (!!studio.selection && studio.selection.end > studio.selection.start),
+  );
 </script>
 
 <!-- Segmented icon-only button group -->
 <div class="tools">
   <button
     class="tool"
-    title="Copy selection (Ctrl/Cmd+C)"
+    title="Copy selection or clip (Ctrl/Cmd+C)"
     aria-label="Copy"
-    disabled={!hasRange}
+    disabled={!hasTarget}
     onclick={() => studio.copy()}
   >
     <Icon name="copy" size={16} />
@@ -34,18 +36,18 @@
   </button>
   <button
     class="tool"
-    title="Split clip at playhead (Ctrl/Cmd+I) — coming soon"
+    title="Split selected clip at playhead (Ctrl/Cmd+I)"
     aria-label="Split"
-    disabled={!hasObjectClip}
-    onclick={() => console.warn('Split: not yet implemented')}
+    disabled={!studio.canSplit}
+    onclick={() => studio.split()}
   >
     <Icon name="scissors" size={16} />
   </button>
   <button
     class="tool"
-    title="Insert silence over selection"
+    title="Silence selection or clip"
     aria-label="Insert Silence"
-    disabled={!hasRange}
+    disabled={!hasTarget}
     onclick={() => studio.silence()}
   >
     <Icon name="silence" size={16} />

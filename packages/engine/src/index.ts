@@ -39,6 +39,7 @@ export {
   MIN_CLIP_DURATION,
   projectDuration,
   resizeClip,
+  splitClip,
   trackTargetGain,
 } from './model/project.js';
 

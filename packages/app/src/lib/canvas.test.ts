@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { canvasSizing, MAX_CANVAS_PX } from './canvas.js';
+import { canvasSizing, MAX_CANVAS_PX, visibleWindow } from './canvas.js';
 
 describe('canvasSizing', () => {
   it('uses dpr-scaled dimensions when below the cap (the usual Retina case)', () => {
@@ -56,5 +56,27 @@ describe('canvasSizing', () => {
     const { pixelWidth, pixelHeight } = canvasSizing(0, 0, 2);
     expect(pixelWidth).toBe(1);
     expect(pixelHeight).toBe(1);
+  });
+});
+
+describe('visibleWindow', () => {
+  it('covers the whole drawing when it fits in one step', () => {
+    expect(visibleWindow(0, 800, 500)).toEqual({ from: 0, to: 500 });
+  });
+
+  it('covers the viewport, snapped outward, wherever it is scrolled', () => {
+    expect(visibleWindow(5000, 1200, 900_000)).toEqual({ from: 4096, to: 7168 });
+    expect(visibleWindow(899_000, 1000, 900_000)).toEqual({ from: 898_048, to: 900_000 });
+  });
+
+  it('does not change while scrolling inside one step', () => {
+    expect(visibleWindow(1100, 800, 9000)).toEqual(visibleWindow(1200, 800, 9000));
+  });
+
+  it('is empty when the drawing is off screen on either side', () => {
+    for (const left of [-9000, 9000]) {
+      const { from, to } = visibleWindow(left, 800, 3000);
+      expect(from).toBe(to);
+    }
   });
 });

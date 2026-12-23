@@ -1,12 +1,30 @@
 /**
  * Canvas sizing helpers shared by the waveform and ruler.
  *
- * A canvas's backing store has a hard per-dimension limit in browsers (~32,767 px in
- * Chromium/Firefox/WebKit). At high zoom a lane can be tens of thousands of CSS px wide,
- * which would blow past that limit and silently blank the overflow. We therefore cap the
- * backing-store width and let the (smaller-resolution) canvas stretch via CSS to the true
- * display width — detail saturates past the cap, but nothing ever blanks.
+ * At high zoom a lane can be hundreds of thousands of CSS px wide, so both draw only the part
+ * on screen ({@link visibleWindow}). Browsers also blank a canvas whose backing store passes
+ * ~32,767 px; {@link canvasSizing} caps it as a backstop for very wide displays.
  */
+
+/** Windows snap to this many px, so a scroll or drag only redraws when it crosses a boundary. */
+const WINDOW_STEP = 1024;
+
+/**
+ * The slice [from, to) of a `width`-px-wide drawing to render when the viewport shows
+ * [viewLeft, viewLeft + viewWidth), all in the drawing's own CSS px. `from === to` when the
+ * drawing is entirely off screen.
+ */
+export function visibleWindow(
+  viewLeft: number,
+  viewWidth: number,
+  width: number,
+): { from: number; to: number } {
+  const snap = (px: number): number => Math.min(width, Math.max(0, px * WINDOW_STEP));
+  return {
+    from: snap(Math.floor(viewLeft / WINDOW_STEP)),
+    to: snap(Math.ceil((viewLeft + viewWidth) / WINDOW_STEP)),
+  };
+}
 
 /** Safe max backing-store width in device pixels. Below the ~32,767 px browser ceiling. */
 export const MAX_CANVAS_PX = 32_000;

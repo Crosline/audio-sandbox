@@ -14,6 +14,7 @@ import {
   MIN_CLIP_DURATION,
   projectDuration,
   resizeClip,
+  splitClip,
   trackTargetGain,
 } from './project.js';
 
@@ -288,5 +289,35 @@ describe('resizeClip within clipBounds', () => {
     const r = resizeClip(clip, 'left', 0, clipBounds(createTrack('t', [clip]), clip.id));
     expect(r.start).toBe(0);
     expect(r.trimStart).toBeCloseTo(0.75);
+  });
+});
+
+describe('splitClip', () => {
+  const SR = 48000;
+  const clip = {
+    ...createClip(makeMono(new Array(SR * 4).fill(0), SR), 'a', 10),
+    trimStart: 1,
+    trimEnd: 0.5, // visible on the timeline from 10 to 12.5
+  };
+
+  it('halves share the buffer, meet at the cut, and keep the outer trims', () => {
+    const [left, right] = splitClip(clip, 11)!;
+    expect(left).toMatchObject({ id: clip.id, start: 10, trimStart: 1, trimEnd: 2 });
+    expect(right).toMatchObject({ start: 11, trimStart: 2, trimEnd: 0.5 });
+    expect(right.id).not.toBe(clip.id);
+    expect(right.buffer).toBe(clip.buffer);
+    expect(clipEnd(left)).toBeCloseTo(right.start, 9);
+    expect(clipEnd(right)).toBeCloseTo(clipEnd(clip), 9);
+  });
+
+  it('cuts on a whole sample', () => {
+    const [, right] = splitClip(clip, 11 + 0.4 / SR)!;
+    expect(right.trimStart).toBe(2);
+  });
+
+  it('refuses a cut outside the clip or too close to an edge', () => {
+    for (const at of [9, 10, 10 + MIN_CLIP_DURATION / 2, 12.5 - MIN_CLIP_DURATION / 2, 12.5, 13]) {
+      expect(splitClip(clip, at)).toBeNull();
+    }
   });
 });

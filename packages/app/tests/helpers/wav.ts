@@ -73,7 +73,7 @@ export async function writeTempWav(name: string, opts: WavOptions): Promise<stri
   const { tmpdir } = await import('node:os');
   const { join } = await import('node:path');
   const { writeFile } = await import('node:fs/promises');
-  const path = join(tmpdir(), `audiosandbox-e2e-${Date.now()}-${name}`);
+  const path = join(tmpdir(), `audiosandbox-e2e-${crypto.randomUUID()}-${name}`);
   await writeFile(path, makeWav(opts));
   return path;
 }

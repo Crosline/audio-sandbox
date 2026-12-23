@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { projectDuration } from '@audiosandbox/engine';
   import type { Studio } from '../lib/studio.svelte.js';
   import { formatTime } from '../lib/time.js';
   import Icon from './Icon.svelte';
@@ -45,6 +46,7 @@
       class="key label w-28 {isPlaying ? 'lit' : ''}"
       title={isPlaying ? 'Pause' : 'Play'}
       aria-label={isPlaying ? 'Pause' : 'Play'}
+      disabled={projectDuration(studio.project) === 0}
       onclick={() => (isPlaying ? studio.pause() : studio.play())}
     >
       <Icon name={isPlaying ? 'pause' : 'play'} size={14} />

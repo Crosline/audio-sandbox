@@ -30,6 +30,10 @@
   let dragging = $state(false);
   let fxOpen = $state(false);
   let loadError = $state<string | null>(null);
+  /** Files still being read and decoded; a long one takes seconds. */
+  let importing = $state(0);
+  /** The track a dragged clip or file would land on, for the drop highlight. */
+  let dropTrackId = $state<string | null>(null);
   let fileInput: HTMLInputElement;
   let scroller: HTMLElement;
 
@@ -59,8 +63,21 @@
   let scrollerWidth = $state(0);
   let laneViewportWidth = $derived(Math.max(1, scrollerWidth - HEADER_W));
 
-  function zoomBy(factor: number): void {
+  /** Zoom while the second at `anchorX` (px from the lane viewport's left edge) stays put. */
+  function zoomAt(factor: number, anchorX: number): void {
+    const anchorTime = studio.pxToTime(anchorX + scroller.scrollLeft);
     studio.setZoom(studio.zoom * factor);
+    // Wait for the DOM to grow/shrink to the new content width first, otherwise the browser
+    // clamps scrollLeft to the stale (smaller) range.
+    void tick().then(() => {
+      scroller.scrollLeft = studio.timeToPx(anchorTime) - anchorX;
+    });
+  }
+
+  /** Zoom from the toolbar: around the playhead if it is on screen, else around the middle. */
+  function zoomBy(factor: number): void {
+    const x = studio.timeToPx(studio.playhead) - scroller.scrollLeft;
+    zoomAt(factor, x >= 0 && x <= laneViewportWidth ? x : laneViewportWidth / 2);
   }
 
   /** Fit the whole project into the visible lane width. */
@@ -74,19 +91,27 @@
   function onWheel(e: WheelEvent): void {
     if (!(e.ctrlKey || e.metaKey)) return; // plain wheel scrolls normally
     e.preventDefault();
-    if (!scroller) return;
-    const rect = scroller.getBoundingClientRect();
-    // Cursor position within the lane viewport (past the pinned header) and in content space.
-    const cursorViewportX = e.clientX - rect.left - HEADER_W;
-    const tUnder = studio.pxToTime(Math.max(0, cursorViewportX + scroller.scrollLeft));
-    const factor = e.deltaY < 0 ? 1.15 : 1 / 1.15;
-    studio.setZoom(studio.zoom * factor);
-    // Keep tUnder under the cursor. Wait for the DOM to grow/shrink to the new content
-    // width first, otherwise the browser clamps scrollLeft to the stale (smaller) range.
-    void tick().then(() => {
-      scroller.scrollLeft = studio.timeToPx(tUnder) - cursorViewportX;
-    });
+    // A trackpad pinch sends many small deltas and a wheel notch one big one: scale with the
+    // delta, capped so a notch is about 15%.
+    const delta = e.deltaMode === WheelEvent.DOM_DELTA_PIXEL ? e.deltaY : e.deltaY * 16;
+    const factor = Math.exp(-Math.max(-14, Math.min(14, delta)) / 100);
+    zoomAt(factor, Math.max(0, e.clientX - scroller.getBoundingClientRect().left - HEADER_W));
   }
+
+  // Follow the playhead: page the view when it runs off the right edge, or when playback starts
+  // out of view. Only a crossing pages, so scrolling away while playing is left alone.
+  let lastX = 0;
+  let wasPlaying = false;
+  $effect(() => {
+    const x = studio.timeToPx(studio.playhead);
+    const playing = studio.transportState === 'playing';
+    const right = scrollerLeft + laneViewportWidth;
+    const crossed = lastX <= right && x > right;
+    const startedOffScreen = !wasPlaying && (x < scrollerLeft || x > right);
+    if (playing && (crossed || startedOffScreen)) scroller.scrollLeft = x;
+    lastX = x;
+    wasPlaying = playing;
+  });
 
   function onRulerSeek(seconds: number): void {
     studio.seek(Math.max(0, seconds));
@@ -99,7 +124,9 @@
   async function importFiles(files: FileList, at?: { trackId: string; start: number }): Promise<void> {
     loadError = null;
     const failures: string[] = [];
-    for (const file of Array.from(files)) {
+    const list = Array.from(files);
+    importing += list.length;
+    for (const file of list) {
       try {
         const clip = await studio.addFile(file, at);
         if (at) at = { ...at, start: clipEnd(clip) };
@@ -107,16 +134,23 @@
         failures.push(`${file.name}: ${err instanceof Error ? err.message : String(err)}`);
         loadError = failures.join(' · ');
       }
+      importing--;
     }
+  }
+
+  /** Id of the track under a clientY, or null when a drop there would make a new one. */
+  function existingTrackAtY(clientY: number): string | null {
+    const over = trackAtY(clientY);
+    return over === 'new' ? null : over;
   }
 
   function onDrop(e: DragEvent): void {
     dragging = false;
+    dropTrackId = null;
     const files = e.dataTransfer?.files;
     if (!files?.length) return;
-    const over = trackAtY(e.clientY);
-    const onTrack = over && over !== 'new';
-    void importFiles(files, onTrack ? { trackId: over, start: laneTimeAt(e.clientX) } : undefined);
+    const trackId = existingTrackAtY(e.clientY);
+    void importFiles(files, trackId ? { trackId, start: laneTimeAt(e.clientX) } : undefined);
   }
 
   // Resolve the track under a clientY: an existing row id, 'new' for empty space below the
@@ -146,6 +180,8 @@
     const targetStart = laneTimeAt(e.clientX) - studio.pxToTime(drag.grabInClipPx);
     // Live preview: move within the source track so the clip follows cursor x
     studio.moveClip(drag.fromTrackId, drag.clipId, Math.max(0, targetStart));
+    const over = existingTrackAtY(e.clientY);
+    dropTrackId = over === drag.fromTrackId ? null : over;
   }
 
   function onClipDragUp(e: PointerEvent): void {
@@ -162,12 +198,14 @@
       studio.endClipMove(); // same-track drag already applied via preview
     }
     studio.clipDrag = null;
+    dropTrackId = null;
   }
 
   // The browser took the pointer mid-drag: leave the clip where the preview put it.
   function onClipDragCancel(): void {
     studio.endClipMove();
     studio.clipDrag = null;
+    dropTrackId = null;
   }
 
   $effect(() => {
@@ -211,8 +249,14 @@
     } else if (mod && e.key.toLowerCase() === 'v') {
       e.preventDefault();
       studio.paste();
+    } else if (mod && e.key.toLowerCase() === 'i') {
+      e.preventDefault();
+      studio.split();
+    } else if (e.key === 'Escape') {
+      studio.clearSelection();
+      studio.clearSelectedClip();
     } else if (e.key === 'Delete' || e.key === 'Backspace') {
-      if (studio.selection) {
+      if (studio.selection || studio.selectedClip) {
         e.preventDefault();
         studio.deleteSelection();
       }
@@ -226,6 +270,9 @@
   onkeydown={onKeydown}
   ondragover={(e) => e.preventDefault()}
   ondrop={(e) => e.preventDefault()}
+  onbeforeunload={(e) => {
+    if (duration > 0) e.preventDefault(); // nothing is saved: make the browser ask first
+  }}
 />
 
 <div class="flex h-full flex-col overflow-y-auto">
@@ -274,13 +321,13 @@
         </button>
       </div>
 
-      <button class="tool label border border-rule-ink px-3" onclick={() => studio.addTrack()}>
+      <button class="tool label border border-rule-ink px-3" onclick={() => (studio.lastTrackId = studio.addTrack().id)}>
         + Track
       </button>
 
       <button class="tool label bg-red-deep px-3" onclick={() => fileInput.click()}>
         <Icon name="upload" size={14} />
-        Import audio
+        {importing > 0 ? 'Importing…' : 'Import audio'}
       </button>
       <input
         bind:this={fileInput}
@@ -305,8 +352,9 @@
       class="relative h-full overflow-auto {dragging ? 'outline-4 -outline-offset-4 outline-red' : ''}"
       role="region"
       aria-label="Timeline"
-      ondragover={() => (dragging = true)}
-      ondragleave={() => (dragging = false)}
+      aria-busy={importing > 0}
+      ondragover={(e) => { dragging = true; dropTrackId = existingTrackAtY(e.clientY); }}
+      ondragleave={() => { dragging = false; dropTrackId = null; }}
       ondrop={onDrop}
       onwheel={onWheel}
       onscroll={() => { scrollerLeft = scroller?.scrollLeft ?? 0; }}
@@ -328,12 +376,27 @@
           <div class="label sticky left-0 z-20 flex w-52 shrink-0 items-center border-r border-rule-ink bg-ink px-3 text-paper-muted">
             Timeline
           </div>
-          <TimelineRuler pxPerSec={studio.pxPerSec} width={contentWidth} onseek={onRulerSeek} />
+          <TimelineRuler
+            pxPerSec={studio.pxPerSec}
+            width={contentWidth}
+            viewLeft={scrollerLeft}
+            viewWidth={laneViewportWidth}
+            onseek={onRulerSeek}
+          />
         </div>
 
         {#each studio.project.tracks as track, i (track.id)}
-          <div transition:fly={{ y: 8, duration: 150 }}>
-            <TrackRow {studio} {track} color={colorFor(i)} onheightchange={onTrackHeightChange} />
+          <!-- As wide as the content: a sticky header only stays pinned inside its own row. -->
+          <div style="min-width: {HEADER_W + contentWidth}px" transition:fly={{ y: 8, duration: 150 }}>
+            <TrackRow
+              {studio}
+              {track}
+              color={colorFor(i)}
+              viewLeft={scrollerLeft}
+              viewWidth={laneViewportWidth}
+              dropTarget={dropTrackId === track.id}
+              onheightchange={onTrackHeightChange}
+            />
           </div>
         {/each}
 
@@ -369,6 +432,7 @@
     >
       <Icon name="x" size={16} class="shrink-0" />
       {loadError}
+      <button class="ml-auto shrink-0 underline" onclick={() => (loadError = null)}>Dismiss</button>
     </div>
   {/if}
 

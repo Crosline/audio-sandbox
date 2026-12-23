@@ -26,6 +26,11 @@
   function patch(p: Parameters<Studio['updateEffect']>[2]): void {
     studio.updateEffect(trackId, effect.id, p);
   }
+  // Pitch is heard in octaves, so the cutoff fader (0..1) is logarithmic from 20 Hz to 18 kHz.
+  const CUTOFF_RATIO = 18000 / 20;
+  const cutoffToFader = (hz: number): number => Math.log(hz / 20) / Math.log(CUTOFF_RATIO);
+  const faderToCutoff = (pos: number): number => 20 * CUTOFF_RATIO ** pos;
+
   function endEdit(): void {
     studio.endEffectEdit();
   }
@@ -75,9 +80,10 @@
       <label class="param">
         Cutoff <span>{Math.round(effect.frequency)} Hz</span>
         <input
-          type="range" min="20" max="18000" step="1" value={effect.frequency}
+          type="range" min="0" max="1" step="0.001" value={cutoffToFader(effect.frequency)}
           aria-label="Cutoff frequency"
-          oninput={(e) => patch({ frequency: +e.currentTarget.value })} onchange={endEdit}
+          aria-valuetext="{Math.round(effect.frequency)} Hz"
+          oninput={(e) => patch({ frequency: faderToCutoff(+e.currentTarget.value) })} onchange={endEdit}
         />
       </label>
       <label class="param">

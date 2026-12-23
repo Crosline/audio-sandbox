@@ -195,11 +195,14 @@
       box-shadow 150ms ease-out,
       background-color 150ms ease-out;
   }
-  .key:hover {
+  .key:disabled {
+    opacity: 0.4;
+  }
+  .key:hover:not(:disabled) {
     transform: translate(-3px, -3px);
     box-shadow: var(--offset-2) var(--color-red);
   }
-  .key:active {
+  .key:active:not(:disabled) {
     transform: scale(0.96);
     box-shadow: 0 0 0 var(--color-red);
   }

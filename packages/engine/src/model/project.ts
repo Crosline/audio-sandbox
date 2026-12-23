@@ -88,6 +88,23 @@ export function resizeClip(
   return { start: Math.max(bounds.lo, clip.start + delta), trimStart, trimEnd: curEnd };
 }
 
+/**
+ * Split a clip in two at timeline second `at`, without touching the audio: both halves keep the
+ * same buffer and differ only in trim. The left half keeps the clip's id. The cut lands on a
+ * whole sample, so playing across it is seamless. Returns null when either half would be
+ * shorter than MIN_CLIP_DURATION.
+ */
+export function splitClip(clip: Clip, at: number): [Clip, Clip] | null {
+  if (at - clip.start < MIN_CLIP_DURATION || clipEnd(clip) - at < MIN_CLIP_DURATION) return null;
+  const { sampleRate, duration } = clip.buffer;
+  const head = clip.trimStart ?? 0;
+  const cut = Math.round((head + at - clip.start) * sampleRate) / sampleRate; // buffer seconds
+  return [
+    { ...clip, trimEnd: duration - cut },
+    { ...clip, id: createId(), start: clip.start + cut - head, trimStart: cut },
+  ];
+}
+
 export function createTrack(name: string, clips: Clip[] = []): Track {
   return {
     id: createId(),

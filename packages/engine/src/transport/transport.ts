@@ -51,6 +51,8 @@ export class Transport {
   #anchor: PlayAnchor | null = null;
   #loop: LoopRegion | null = null;
   #sources: AudioBufferSourceNode[] = [];
+  /** Bumped by play/pause/stop, so a play() still waiting on the context knows it is stale. */
+  #playRequest = 0;
   /** Per-track graphs, keyed by track id. Created lazily. */
   #graphs = new Map<string, TrackGraph>();
 
@@ -86,14 +88,16 @@ export class Transport {
   /** Start playback from the current position (resumes the context first). */
   async play(): Promise<void> {
     if (this.#state === 'playing') return;
+    const request = ++this.#playRequest;
     await this.#ctx.resume();
-    if (this.state === 'playing') return; // a second play() won while we awaited
+    if (request !== this.#playRequest) return; // play, pause or stop was called while we awaited
     this.#startSources(this.#position);
     this.#setState('playing');
   }
 
   /** Pause: stop sources but keep the current playhead position. */
   pause(): void {
+    this.#playRequest++;
     if (this.#state !== 'playing') return;
     this.#position = this.position; // freeze derived position
     this.#stopSources();
@@ -102,6 +106,7 @@ export class Transport {
 
   /** Stop: stop sources and reset the playhead to 0. */
   stop(): void {
+    this.#playRequest++;
     this.#stopSources();
     this.#position = 0;
     this.#anchor = null;
@@ -239,7 +244,7 @@ export class Transport {
       const target = trackTargetGain(track, soloed);
       const { gain, panner } = this.#ensureTrackGraph(track);
       gain.gain.setTargetAtTime(target, now, Transport.#RAMP);
-      panner.pan.value = track.pan;
+      panner.pan.setTargetAtTime(track.pan, now, Transport.#RAMP);
     }
   }
 

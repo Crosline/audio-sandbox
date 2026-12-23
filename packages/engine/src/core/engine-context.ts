@@ -84,7 +84,8 @@ export class EngineContext {
   /** Set master volume from a linear gain 0..1. */
   setMasterGain(gain: number): void {
     this.#masterGain = clamp(gain, 0, 1);
-    if (this.#master) this.#master.gain.value = this.#masterGain;
+    // Ramped (~10 ms): a stepped gain crackles while the fader is dragged.
+    this.#master?.gain.setTargetAtTime(this.#masterGain, this.currentTime, 0.01);
     this.events.emit('volumechange', this.#masterGain);
   }
 
